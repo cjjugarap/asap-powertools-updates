@@ -592,10 +592,19 @@ class Bot:
         # Open "Copy this class". The menu item can be hidden until the ellipsis
         # is clicked, so click it directly with JavaScript.
         t = xpath_literal(c["copy_menu_text"])
-        try:
-            item = WebDriverWait(self.driver, 15).until(EC.presence_of_element_located(
-                (By.XPATH, f"//a[normalize-space(.)={t}]")))
-        except Exception:
+        # ASAP sometimes leaves out the ellipsis menu; refreshing the page brings it back.
+        item = None
+        for attempt in range(5):
+            try:
+                item = WebDriverWait(self.driver, 8).until(EC.presence_of_element_located(
+                    (By.XPATH, f"//a[normalize-space(.)={t}]")))
+                break
+            except Exception:
+                if attempt < 4:
+                    self.log("  the menu is missing; refreshing the page...")
+                    self.driver.refresh()
+                    time.sleep(2)
+        if item is None:
             seen = self.driver.execute_script(
                 "return [...document.querySelectorAll('class-detail-header li a, .options li a')]"
                 ".map(a=>(a.textContent||'').trim()).filter(x=>x);")
