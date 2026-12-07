@@ -30,6 +30,7 @@
 # button text and the XPath guesses used to find things on the page. If a step
 # can't find its target, that is the file to adjust.
 
+import csv
 import json
 import os
 import queue
@@ -38,7 +39,7 @@ import threading
 import time
 import tkinter as tk
 from datetime import datetime, timedelta
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from selenium import webdriver
 from selenium.common.exceptions import (
@@ -137,6 +138,68 @@ def plan_dates(days, first, last, skip=()):
     if not meets:
         raise ValueError("class never meets inside that date range")
     return meets[0], meets[-1]
+
+
+def norm_text(s):
+    return re.sub(r"\s+", " ", (s or "").strip()).lower()
+
+
+def date_warnings(days, start, end):
+    """Plain-English notes when a schedule date doesn't fall on a class day."""
+    wanted = {DAY_CODES[d] for d in days}
+    meets = " ".join(d for d in DAY_ORDER if d in days)
+    out = []
+    if start > end:
+        out.append("start date is after the end date")
+    for label, d in (("start", start), ("end", end)):
+        if d.weekday() not in wanted:
+            out.append(f"{label} date {fmt_date(d)} is a {DAY_ORDER[d.weekday()]} but the class meets {meets}")
+    return out
+
+
+def match_class(entry, classes):
+    """Find the listed class for one schedule row, by class name + instructor.
+
+    `classes` is [(name, url, row_text)]. The instructor matches when every word
+    of it appears in the row, so 'Whitted' and 'Yolanda Whitted' both work.
+    """
+    n = norm_text(entry["name"])
+    hits = [c for c in classes if n and n in norm_text(c[2])]
+    exact = [c for c in hits if norm_text(c[0]) == n]
+    hits = exact or hits
+    words = [w for w in re.split(r"[^a-z']+", norm_text(entry["instructor"])) if len(w) > 1]
+    return [c for c in hits if all(w in norm_text(c[2]) for w in words)]
+
+
+def read_schedule(path):
+    """Read the schedule CSV: class name, instructor, start date, end date, optional class code."""
+    def pick(row, *keys):
+        return next((row[k] for k in keys if row.get(k)), "")
+    out = []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for i, raw in enumerate(csv.DictReader(f), 2):
+            row = {re.sub(r"[^a-z]+", "_", (k or "").strip().lower()).strip("_"): (v or "").strip()
+                   for k, v in raw.items()}
+            if not any(row.values()):
+                continue
+            name = pick(row, "class_name", "class", "name", "course_name", "course")
+            if not name:
+                raise ValueError(f"row {i}: no class name")
+            start = pick(row, "start_date", "start", "begin_date", "begin")
+            end = pick(row, "end_date", "end", "last_day", "finish")
+            if not start or not end:
+                raise ValueError(f"row {i} ({name}): needs both a start date and an end date")
+            try:
+                start, end = parse_date(start), parse_date(end)
+            except ValueError as e:
+                raise ValueError(f"row {i} ({name}): {e}")
+            out.append({"name": name,
+                        "instructor": pick(row, "instructor", "teacher", "staff"),
+                        "start": start, "end": end,
+                        "code": pick(row, "class_code", "new_class_code", "code")})
+    if not out:
+        raise ValueError("the schedule file has no rows")
+    return out
 
 
 class Bot:
@@ -305,7 +368,7 @@ class Bot:
             self.step(f"set filter instructor to '{instructor}'", self.set_filter, "Instructor", instructor)
 
     def page_classes(self, name_filter):
-        """[(name, detail_url)] for the visible rows on the current page of the list."""
+        """[(name, detail_url, row_text)] for the visible rows on the current page of the list."""
         out = []
         for r in self.driver.find_elements(By.XPATH, self.cfg["row_xpath"]):
             if not r.is_displayed():
@@ -316,7 +379,8 @@ class Bot:
             if not links:
                 continue
             lines = (r.text or "").strip().splitlines()
-            out.append((lines[0] if lines else "(blank)", links[0].get_attribute("href")))
+            out.append((lines[0] if lines else "(blank)", links[0].get_attribute("href"),
+                        " ".join((r.text or "").split())))
         return out
 
     def first_row_text(self):
@@ -328,10 +392,10 @@ class Bot:
         out, seen = [], set()
         next_xp = "//kendo-datapager//button[@title='Go to the next page']"
         for _ in range(100):
-            for name, url in self.page_classes(name_filter):
+            for name, url, text in self.page_classes(name_filter):
                 if url not in seen:
                     seen.add(url)
-                    out.append((name, url))
+                    out.append((name, url, text))
             nxt = self.driver.find_elements(By.XPATH, next_xp)
             if not nxt or "k-state-disabled" in (nxt[0].get_attribute("class") or ""):
                 break
@@ -408,11 +472,20 @@ class Bot:
         if box.is_selected() != want:
             self.safe_click(box, "Copy existing enrollments")
 
-    def copy_class(self, url, opts):
+    def resolve_dates(self, days, opts, start, end):
+        """Use the schedule's dates if given, otherwise work them out from the class days."""
+        if start and end:
+            for note in date_warnings(days, start, end):
+                self.log("  note: " + note)
+            return start, end
+        return plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
+
+    def copy_class(self, url, opts, start=None, end=None, code=""):
         c = self.cfg
         self.driver.get(url)
         days = self.step("read class days", self.read_class_days)
-        start, end = plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
+        start, end = self.resolve_dates(days, opts, start, end)
+        code = code or opts["code"]
         day_text = " ".join(d for d in DAY_ORDER if d in days)
         self.log(f"  days {day_text} -> start {fmt_date(start)}, end {fmt_date(end)}")
         # Open "Copy this class". The menu item can be hidden until the ellipsis
@@ -426,9 +499,9 @@ class Bot:
             self.step("set new time period", self.set_time_period, dlg, opts["new_period"])
         self.step("set start date", self.set_date, dlg, "StartDate", start)
         self.step("set end date", self.set_date, dlg, "EndDate", end)
-        if opts["code"]:
+        if code:
             box = dlg.find_element(By.XPATH, ".//kendo-textbox[@formcontrolname='ClassCode']//input")
-            self.step("set class code", self.type_into, box, opts["code"])
+            self.step("set class code", self.type_into, box, code)
         if opts["fix_days"]:
             self.step("fix day toggles", self.fix_day_toggles, dlg, days)
         self.step("set copy enrollments", self.set_enrollments, dlg, opts["enrollments"])
@@ -518,33 +591,50 @@ class Worker(threading.Thread):
         self.filter_step(bot, opts)
         classes = bot.list_classes(opts["name_filter"])
         self.log(f"Found {len(classes)} class(es):")
-        for name, _url in classes:
+        for name, _url, _text in classes:
             self.log("  - " + name)
 
     def rollover(self, bot, opts):
-        if not opts["first_day"] or not opts["last_day"]:
+        schedule = opts.get("schedule")
+        if not schedule and (not opts["first_day"] or not opts["last_day"]):
             self.log(f"Looking up '{opts['new_period']}' on the Terms page...")
             f, l = bot.step("look up the new time period's dates", bot.lookup_term, opts["new_period"])
             opts["first_day"] = opts["first_day"] or f
             opts["last_day"] = opts["last_day"] or l
             self.log(f"  first day {fmt_date(opts['first_day'])}, last day {fmt_date(opts['last_day'])}")
         self.filter_step(bot, opts)
-        classes = bot.list_classes(opts["name_filter"])
+        listed = bot.list_classes(opts["name_filter"])
+        failed = 0
+        jobs = []  # (label, url, start, end, class code)
+        if schedule:
+            self.log(f"Matching {len(schedule)} schedule row(s) against {len(listed)} listed class(es)...")
+            for entry in schedule:
+                label = f"{entry['name']} / {entry['instructor'] or 'any instructor'}"
+                hits = match_class(entry, listed)
+                if len(hits) == 1:
+                    jobs.append((label, hits[0][1], entry["start"], entry["end"], entry["code"]))
+                else:
+                    failed += 1
+                    why = "no class matched" if not hits else f"{len(hits)} classes matched, so it's ambiguous"
+                    self.log(f"  FAIL {label}: {why}")
+        else:
+            jobs = [(n, u, None, None, "") for n, u, _t in listed]
         if opts["limit"]:
-            classes = classes[:opts["limit"]]
-        self.log(f"{len(classes)} class(es) to roll over.")
-        done = failed = 0
-        for i, (name, url) in enumerate(classes, 1):
-            self.log(f"{i}/{len(classes)}: {name}")
+            jobs = jobs[:opts["limit"]]
+        self.log(f"{len(jobs)} class(es) to roll over.")
+        done = 0
+        for i, (label, url, start, end, code) in enumerate(jobs, 1):
+            self.log(f"{i}/{len(jobs)}: {label}")
             try:
                 if opts["dry_run"]:
                     bot.driver.get(url)
                     days = bot.step("read class days", bot.read_class_days)
-                    s, e = plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
+                    s, e = bot.resolve_dates(days, opts, start, end)
+                    keep = f"class code {code or opts['code']}" if (code or opts["code"]) else "keeps its class code"
                     self.log(f"  [dry run] days {' '.join(d for d in DAY_ORDER if d in days)}"
-                             f" -> would copy with start {fmt_date(s)}, end {fmt_date(e)}")
+                             f" -> would copy with start {fmt_date(s)}, end {fmt_date(e)}, {keep}")
                 else:
-                    bot.copy_class(url, opts)
+                    bot.copy_class(url, opts, start, end, code)
                     self.log("  copied")
                 done += 1
             except Exception as ex:
@@ -582,12 +672,19 @@ class App(tk.Tk):
             ttk.Entry(form, textvariable=v, width=34).grid(row=r, column=1, sticky="we", padx=8)
             self.vars[key] = v
         form.columnconfigure(1, weight=1)
+        r = len(fields)
+        ttk.Label(form, text="Schedule CSV (optional)").grid(row=r, column=0, sticky="w", pady=2)
+        sched = ttk.Frame(form)
+        sched.grid(row=r, column=1, sticky="we", padx=8)
+        self.sched = tk.StringVar()
+        ttk.Entry(sched, textvariable=self.sched).pack(side="left", fill="x", expand=True)
+        ttk.Button(sched, text="Browse...", command=self.pick_schedule).pack(side="left", padx=(4, 0))
         self.enroll = tk.BooleanVar(value=True)
         self.fixdays = tk.BooleanVar(value=True)
         ttk.Checkbutton(form, text="Copy existing enrollments (rolls students over)",
-                        variable=self.enroll).grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(6, 0))
+                        variable=self.enroll).grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Checkbutton(form, text="Fix the dialog's day toggles to match the class's real days",
-                        variable=self.fixdays).grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w")
+                        variable=self.fixdays).grid(row=len(fields) + 2, column=0, columnspan=2, sticky="w")
 
         bar = ttk.Frame(self, padding=(8, 8))
         bar.pack(fill="x")
@@ -614,6 +711,11 @@ class App(tk.Tk):
             self.out.config(state="disabled")
         self.after(150, self.drain)
 
+    def pick_schedule(self):
+        p = filedialog.askopenfilename(filetypes=[("CSV", "*.csv")])
+        if p:
+            self.sched.set(p)
+
     def open_browser(self):
         if self.worker and self.worker.is_alive():
             return
@@ -637,18 +739,22 @@ class App(tk.Tk):
         o = self.options()
         if kind == "run":
             try:
-                for k in ("first_day", "last_day"):
-                    o[k] = parse_date(o[k]) if o[k] else None
                 o["skip"] = parse_skip_dates(o["skip"])
-                if o["first_day"] and o["last_day"] and o["first_day"] > o["last_day"]:
-                    raise ValueError("first day is after last day")
-                if not (o["first_day"] and o["last_day"]) and not o["new_period"]:
-                    raise ValueError("fill in the 'Copy INTO time period' name so the dates can be looked up")
-            except ValueError as e:
+                if self.sched.get().strip():
+                    o["schedule"] = read_schedule(self.sched.get().strip())
+                    o["first_day"] = o["last_day"] = None
+                else:
+                    o["schedule"] = None
+                    for k in ("first_day", "last_day"):
+                        o[k] = parse_date(o[k]) if o[k] else None
+                    if o["first_day"] and o["last_day"] and o["first_day"] > o["last_day"]:
+                        raise ValueError("first day is after last day")
+                    if not (o["first_day"] and o["last_day"]) and not o["new_period"]:
+                        raise ValueError("fill in the 'Copy INTO time period' name so the dates can be looked up")
+            except (ValueError, OSError) as e:
                 return messagebox.showinfo(
                     "Check the settings",
-                    f"Leave the first/last day blank to look them up, or enter them as "
-                    f"M/D/YYYY (skip dates are optional).\n\n{e}")
+                    f"Problem with the settings or schedule file:\n\n{e}")
             if not o["dry_run"] and not messagebox.askyesno(
                     "Really copy classes?",
                     f"This will copy classes into '{o['new_period']}'"
