@@ -615,6 +615,48 @@ class Bot:
         time.sleep(1)
         self.verify_copy(opts, days, start, end)
 
+    def click_tab(self, text, scope="//"):
+        t = xpath_literal(text)
+        el = self.wait.until(EC.presence_of_element_located(
+            (By.XPATH, f"{scope}nav[contains(@class,'tabs')]//li[contains(@class,'tab')]/a[normalize-space(.)={t}]")))
+        self.js_click(el)
+
+    def fix_saved_days(self, days):
+        """On a saved class: Details > Schedule > Edit, set the day toggles, Save Changes."""
+        d = self.driver
+        self.click_tab("Details", "//class-detail//div[contains(@class,'tab-container')]/asap-lazy-tabs/")
+        time.sleep(0.5)
+        self.click_tab("Schedule", "//class-detail-tab-container//")
+        edit = self.wait.until(EC.presence_of_element_located(
+            (By.XPATH, "//class-schedule-tab//a[contains(@class,'edit')]")))
+        self.js_click(edit)
+        self.wait.until(EC.presence_of_element_located((By.XPATH, "//class-schedule-edit//asap-day-of-week")))
+        time.sleep(0.5)
+
+        def link(c):
+            return d.find_element(By.XPATH, f"//class-schedule-edit//asap-day-of-week//a[normalize-space(.)='{c}']")
+
+        def state():
+            return {c: "active" in (link(c).get_attribute("class") or "").split() for c in DAY_ORDER}
+        before = state()
+        for c in DAY_ORDER:
+            if before[c] != (c in days):
+                self.js_click(link(c))
+                time.sleep(0.2)
+        after = state()
+        bad = [c for c in DAY_ORDER if after[c] != (c in days)]
+        if bad:
+            cancel = d.find_elements(By.XPATH, "//class-schedule-edit//a[contains(@class,'cancel')]")
+            if cancel:
+                self.js_click(cancel[0])
+            raise RuntimeError("could not set day toggles for " + ", ".join(bad))
+        self.js_click(d.find_element(By.XPATH, "//class-schedule-edit//a[contains(@class,'save')]"))
+        # wait for the edit form to go away and the read-only view to return
+        WebDriverWait(d, 15).until(lambda x: not x.find_elements(By.XPATH, "//class-schedule-edit"))
+        time.sleep(1)
+        # header should now show the corrected days
+        WebDriverWait(d, 10).until(lambda x: set(self.read_class_days()) == set(days))
+
     def verify_copy(self, opts, days, start, end):
         """After copying, ASAP shows the new class. Check its days and dates."""
         try:
@@ -633,8 +675,18 @@ class Bot:
         want_days = " ".join(d for d in DAY_ORDER if d in days)
         got_days = " ".join(d for d in DAY_ORDER if d in got)
         if set(got) != set(days):
-            self.log(f"  WARNING: the new class has days '{got_days}' but should have '{want_days}'. "
-                     "ASAP added or dropped a day when it saved. Fix it in ASAP.")
+            self.log(f"  ASAP saved the new class with days '{got_days}' (should be '{want_days}'). Fixing...")
+            try:
+                self.fix_saved_days(days)
+                again = self.read_class_days()
+                if set(again) == set(days):
+                    self.log("  days fixed.")
+                else:
+                    self.log("  WARNING: days still read '" + " ".join(d for d in DAY_ORDER if d in again)
+                             + f"' (should be '{want_days}'). Fix it in ASAP.")
+            except Exception as e:
+                self.log(f"  WARNING: could not fix the days ({type(e).__name__}: "
+                         f"{str(e).splitlines()[0] if str(e) else ''}). Fix it in ASAP.")
         want = f"{fmt_date(start)} - {fmt_date(end)}"
         if span and re.sub(r"\s+", "", span) != re.sub(r"\s+", "", want):
             self.log(f"  WARNING: the new class dates read '{span.strip()}' but should be '{want}'.")
