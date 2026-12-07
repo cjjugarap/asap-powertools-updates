@@ -763,8 +763,17 @@ class Worker(threading.Thread):
             opts["first_day"] = opts["first_day"] or f
             opts["last_day"] = opts["last_day"] or l
             self.log(f"  first day {fmt_date(opts['first_day'])}, last day {fmt_date(opts['last_day'])}")
+        existing = set()
+        if opts["new_period"]:
+            self.log(f"Checking what is already in '{opts['new_period']}'...")
+            target = dict(opts, filter_period=opts["new_period"])
+            self.filter_step(bot, target, quiet=True)
+            for c in bot.step("read the new time period's classes", bot.list_classes, ""):
+                existing.add((norm_text(c["name"]), norm_text(c["instructor"])))
+            self.log(f"  {len(existing)} class(es) already there; those will be skipped.")
         self.filter_step(bot, opts)
         listed = bot.list_classes("" if schedule else opts["name_filter"])
+        have = lambda c: (norm_text(c["name"]), norm_text(c["instructor"])) in existing
         failed = 0
         jobs = []  # (label, class record, start, end, class code)
         if schedule:
@@ -772,14 +781,21 @@ class Worker(threading.Thread):
             for entry in schedule:
                 label = f"{entry['name']} / {entry['instructor'] or 'any instructor'}"
                 hits = match_class(entry, listed)
-                if len(hits) == 1:
+                if len(hits) == 1 and have(hits[0]):
+                    self.log(f"  skip {label}: already in {opts['new_period']}")
+                elif len(hits) == 1:
                     jobs.append((label, hits[0], entry["start"], entry["end"], entry["code"]))
                 else:
                     failed += 1
                     why = "no class matched" if not hits else f"{len(hits)} classes matched, so it's ambiguous"
                     self.log(f"  FAIL {label}: {why}")
         else:
-            jobs = [(f"{c['name']} {c['code']} / {c['instructor']}", c, None, None, "") for c in listed]
+            jobs = []
+            for c in listed:
+                if have(c):
+                    self.log(f"  skip {c['name']} {c['code']} / {c['instructor']}: already in {opts['new_period']}")
+                else:
+                    jobs.append((f"{c['name']} {c['code']} / {c['instructor']}", c, None, None, ""))
         if opts["limit"]:
             jobs = jobs[:opts["limit"]]
         self.log(f"{len(jobs)} class(es) to roll over.")
