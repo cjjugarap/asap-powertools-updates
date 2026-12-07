@@ -717,7 +717,7 @@ class Bot:
             period = opts["new_period"]
             if period:
                 t = xpath_literal(period)
-                WebDriverWait(self.driver, 10).until(EC.presence_of_element_located(
+                WebDriverWait(self.driver, 25).until(EC.presence_of_element_located(
                     (By.XPATH, f"//span[contains(@class,'span-info')][contains(normalize-space(.), {t})]")))
             got = self.read_class_days()
             span = self.driver.execute_script(
