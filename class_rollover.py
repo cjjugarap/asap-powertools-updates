@@ -659,6 +659,17 @@ class Bot:
         time.sleep(0.3)
         self.js_click(dlg.find_element(
             By.XPATH, ".//kendo-dialog-actions//button[normalize-space(.)='Update schedule']"))
+        # ASAP may then show "Schedule conflicts" (instructor/room already booked
+        # at those times). Answer Yes, same as doing it by hand.
+        yes_xp = "//kendo-dialog[.//schedule-conflicts]//kendo-dialog-actions//button[normalize-space(.)='Yes']"
+        try:
+            yes = WebDriverWait(d, 8).until(lambda x: next(
+                (b for b in x.find_elements(By.XPATH, yes_xp) if b.is_displayed()), None))
+            self.log("  ASAP listed schedule conflicts; answering Yes.")
+            time.sleep(0.5)
+            self.js_click(yes)
+        except Exception:
+            pass  # no conflicts popup this time
         # wait for the edit form to go away and the read-only view to return
         WebDriverWait(d, 15).until(lambda x: not x.find_elements(By.XPATH, "//class-schedule-edit"))
         time.sleep(1)
