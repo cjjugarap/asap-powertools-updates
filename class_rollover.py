@@ -65,6 +65,7 @@ DEFAULT_CONFIG = {
     # Folder (next to this script) where Chrome keeps its own saved login, so
     # you only have to sign into ASAP the first time. Delete it to log out.
     "profile_dir": "chrome_profile",
+    "org_id": "",
     # Text of the buttons / menu items
     "filters_trigger_xpath": "//dt[contains(@class,'filters-trigger')]/a",
     "copy_menu_text": "Copy this class",
@@ -329,7 +330,8 @@ class Bot:
 
     def on_login_page(self):
         try:
-            return bool(self.driver.find_elements(By.CSS_SELECTOR, "input[type='password']"))
+            return bool(self.driver.find_elements(
+                By.CSS_SELECTOR, "input[type='password'], input#org"))
         except Exception:
             return False
 
@@ -615,6 +617,16 @@ class Worker(threading.Thread):
         bot = Bot(driver, self.cfg, self.log)
         driver.get(self.cfg["classes_url"])
         time.sleep(2)
+        org = str(self.cfg.get("org_id") or "").strip()
+        if org:
+            try:
+                box = driver.find_elements(By.CSS_SELECTOR, "input#org")
+                if box:
+                    box[0].send_keys(org)
+                    driver.find_element(By.ID, "continue").click()
+                    self.log("Filled in the organization ID. Finish logging in now.")
+            except Exception:
+                pass
         self.log("Browser open. If you are not logged in yet, log into ASAP now.")
         while True:
             cmd = self.cmds.get()
