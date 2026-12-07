@@ -252,7 +252,7 @@ class Worker(threading.Thread):
             self.log("Browser open. Log into ASAP (it will remember you next time), "
                      "then leave it on the Classes page.")
         else:
-            self.log("Browser open and already logged in. Ready.")
+            self.log("Browser open. If you are not logged in yet, log into ASAP now.")
         while True:
             cmd = self.cmds.get()
             if cmd[0] == "quit":
@@ -272,6 +272,12 @@ class Worker(threading.Thread):
     def filter_step(self, bot, opts):
         if bot.on_login_page():
             raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
+        if "/classes" not in bot.driver.current_url.lower():
+            self.log("Going to the Classes page...")
+            bot.driver.get(self.cfg["classes_url"])
+            time.sleep(2)
+            if bot.on_login_page():
+                raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
         if opts["filter_period"]:
             self.log(f"Filtering to time period: {opts['filter_period']}")
             bot.apply_filter(opts["filter_period"])
