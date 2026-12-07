@@ -179,10 +179,19 @@ class Bot:
             return False
 
     # ----- page steps -----
+    def step(self, what, fn, *a):
+        """Run one step; on failure say WHICH step failed."""
+        try:
+            return fn(*a)
+        except Exception as e:
+            msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+            raise RuntimeError(f"step '{what}' failed: {msg}") from e
+
     def apply_filter(self, time_period):
-        self.click_text(self.cfg["filters_button_text"])
+        self.step("click the Filters button", self.click_text, self.cfg["filters_button_text"])
         time.sleep(0.5)
-        self.pick_dropdown(self.cfg["filter_label_time_period"], time_period)
+        self.step(f"set filter time period to '{time_period}'",
+                  self.pick_dropdown, self.cfg["filter_label_time_period"], time_period)
         time.sleep(1.5)  # let the list refresh
 
     def rows(self):
@@ -258,7 +267,9 @@ class Worker(threading.Thread):
             if cmd[0] == "quit":
                 break
             try:
-                if cmd[0] == "scan":
+                if cmd[0] == "snap":
+                    self.snapshot(bot)
+                elif cmd[0] == "scan":
                     self.scan(bot, cmd[1])
                 elif cmd[0] == "run":
                     self.rollover(bot, cmd[1])
@@ -268,6 +279,19 @@ class Worker(threading.Thread):
             driver.quit()
         except Exception:
             pass
+
+    def snapshot(self, bot):
+        """Save the current page's HTML and a screenshot, for debugging selectors."""
+        stamp = time.strftime("%H%M%S")
+        html = os.path.join(HERE, f"page_snapshot_{stamp}.html")
+        png = os.path.join(HERE, f"page_snapshot_{stamp}.png")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write(bot.driver.page_source)
+        bot.driver.save_screenshot(png)
+        self.log(f"Saved snapshot: {html}")
+        self.log(f"Saved screenshot: {png}")
+        self.log("Note: these files contain whatever is visible on the page. "
+                 "Check them before sharing.")
 
     def filter_step(self, bot, opts):
         if bot.on_login_page():
@@ -357,7 +381,8 @@ class App(tk.Tk):
         bar.pack(fill="x")
         ttk.Button(bar, text="1. Open browser", command=self.open_browser).pack(side="left")
         ttk.Button(bar, text="Scan list", command=lambda: self.send("scan")).pack(side="left", padx=6)
-        ttk.Button(bar, text="2. Start rollover", command=lambda: self.send("run")).pack(side="left")
+        ttk.Button(bar, text="Save page snapshot", command=lambda: self.send("snap")).pack(side="left")
+        ttk.Button(bar, text="2. Start rollover", command=lambda: self.send("run")).pack(side="left", padx=6)
         self.dry = tk.BooleanVar(value=True)
         ttk.Checkbutton(bar, text="Dry run (don't copy anything)", variable=self.dry).pack(side="left", padx=10)
 
