@@ -71,12 +71,8 @@ DEFAULT_CONFIG = {
     "row_link_xpath": ".//a[contains(@href,'/classes/detail/')]",
     # On a class detail page: the element that reads like "Mo Tu We Th"
     "days_xpath": "//span[contains(@class,'calendar') and contains(@class,'span-info')]",
-    # Labels on the Copy class dialog
-    "label_time_period": "Time Period",
-    "label_start_date": "Start Date",
-    "label_end_date": "End Date",
-    "label_class_code": "Class Code",
-    "label_copy_enrollments": "Copy Existing Enrollments",
+    # The Copy class popup (found by its Close / Copy class buttons)
+    "dialog_xpath": "//form[.//kendo-dialog-actions]",
     # Label of the time period control inside the Filters panel
     "filter_label_time_period": "Time Period",
 }
@@ -184,16 +180,33 @@ class Bot:
         self.safe_click(el, text)
 
     def field_by_label(self, label):
-        t = xpath_literal(label)
+        low = xpath_literal(label.lower())
+        norm = "translate(normalize-space(.),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')"
         lab = self.wait.until(EC.presence_of_element_located(
-            (By.XPATH, f"//label[contains(normalize-space(.), {t})] "
-                       f"| //*[self::span or self::div][normalize-space(.)={t}]")))
+            (By.XPATH, f"//label[contains({norm}, {low})] | //th[contains({norm}, {low})] "
+                       f"| //*[self::span or self::div][{norm}={low}]")))
         target = lab.get_attribute("for")
         if target:
             return self.driver.find_element(By.ID, target)
         return lab.find_element(
             By.XPATH, "following::*[self::input or self::select or self::button "
                       "or @role='combobox' or @role='listbox'][1]")
+
+    def click_option(self, value):
+        """Click the visible list item whose text is `value` (exact match first)."""
+        t = xpath_literal(value)
+        exact = (f"//li[normalize-space(.)={t}] | //*[@role='option'][normalize-space(.)={t}] "
+                 f"| //option[normalize-space(.)={t}]")
+        loose = f"//li[contains(normalize-space(.), {t})] | //*[@role='option'][contains(normalize-space(.), {t})]"
+
+        def find(d):
+            for xp in (exact, loose):
+                for e in d.find_elements(By.XPATH, xp):
+                    if e.is_displayed():
+                        return e
+            return None
+        opt = self.wait.until(find)
+        self.safe_click(opt, value)
 
     def pick_dropdown(self, label, value):
         """Choose `value` in a dropdown, whether it's a real <select> or a custom one."""
@@ -203,11 +216,7 @@ class Bot:
             return
         self.safe_click(el, label)
         t = xpath_literal(value)
-        opt = self.wait.until(EC.element_to_be_clickable((
-            By.XPATH, f"//li[normalize-space(.)={t}] | //option[normalize-space(.)={t}] "
-                      f"| //*[@role='option'][normalize-space(.)={t}] "
-                      f"| //div[normalize-space(.)={t}][not(.//div)]")))
-        self.safe_click(opt, value)
+        self.click_option(value)
 
     def set_checkbox(self, label, want):
         box = self.field_by_label(label)
@@ -264,53 +273,61 @@ class Bot:
             raise RuntimeError(f"could not read class days (saw '{text}')")
         return days
 
-    def dialog_day_state(self):
-        """Which weekday toggles in the Copy dialog look turned on (coloured circle)."""
-        js = """
-        const code = arguments[0];
-        const els = [...document.querySelectorAll('a,span,label,div,button,li')]
-          .filter(e => e.children.length === 0 && e.textContent.trim() === code && e.offsetParent !== null);
-        const el = els[els.length - 1];
-        if (!el) return null;
-        let x = el;
-        for (let i = 0; i < 3 && x; i++) {
-          const m = getComputedStyle(x).backgroundColor.match(/rgba?\\(([^)]+)\\)/);
-          if (m) {
-            const p = m[1].split(',').map(parseFloat);
-            const a = p.length > 3 ? p[3] : 1;
-            const white = p[0] >= 240 && p[1] >= 240 && p[2] >= 240;
-            if (a > 0.05 && !white) return true;
-          }
-          x = x.parentElement;
-        }
-        return false;
-        """
-        return {c: self.driver.execute_script(js, c) for c in DAY_ORDER}
+    # ----- the Copy class popup -----
+    def dialog(self):
+        return self.wait.until(EC.visibility_of_element_located((By.XPATH, self.cfg["dialog_xpath"])))
 
-    def click_day_toggle(self, code):
-        js = """
-        const code = arguments[0];
-        const els = [...document.querySelectorAll('a,span,label,div,button,li')]
-          .filter(e => e.children.length === 0 && e.textContent.trim() === code && e.offsetParent !== null);
-        const el = els[els.length - 1];
-        if (el) el.click();
-        """
-        self.driver.execute_script(js, code)
+    def set_time_period(self, dlg, value):
+        wrap = dlg.find_element(
+            By.XPATH, ".//kendo-dropdownlist[@formcontrolname='TimePeriodId']//span[contains(@class,'k-dropdown-wrap')]")
+        current = (wrap.text or "").strip()
+        if current.lower() == value.strip().lower():
+            return
+        self.safe_click(wrap, "time period")
+        self.click_option(value)
+        time.sleep(0.3)
+        now = (wrap.text or "").strip()
+        if now.lower() != value.strip().lower():
+            raise RuntimeError(f"time period shows '{now}' instead of '{value}'")
 
-    def fix_day_toggles(self, days):
-        state = self.dialog_day_state()
-        shown = " ".join(c for c in DAY_ORDER if state.get(c))
-        self.log(f"  dialog had days: {shown or '(none)'}")
+    def set_date(self, dlg, control, d):
+        """Type a date into a Kendo date box (segments: month, day, year)."""
+        inp = dlg.find_element(By.XPATH, f".//kendo-datepicker[@formcontrolname='{control}']//input")
+        self.safe_click(inp, control)
+        for _ in range(4):  # make sure we start on the first (month) segment
+            inp.send_keys(Keys.ARROW_LEFT)
+        inp.send_keys(f"{d.month:02d}{d.day:02d}{d.year}")
+        time.sleep(0.3)
+        shown = inp.get_attribute("value") or ""
+        nums = [int(x) for x in re.findall(r"\d+", shown)][:3]
+        if nums != [d.month, d.day, d.year]:
+            raise RuntimeError(f"date box shows '{shown}' instead of {fmt_date(d)}")
+
+    def day_link(self, dlg, code):
+        return dlg.find_element(By.XPATH, f".//asap-day-of-week//a[normalize-space(.)='{code}']")
+
+    def dialog_day_state(self, dlg):
+        return {c: "active" in (self.day_link(dlg, c).get_attribute("class") or "").split()
+                for c in DAY_ORDER}
+
+    def fix_day_toggles(self, dlg, days):
+        before = self.dialog_day_state(dlg)
+        self.log("  dialog had days: " + (" ".join(c for c in DAY_ORDER if before[c]) or "(none)"))
         for c in DAY_ORDER:
-            if state.get(c) is None:
-                raise RuntimeError(f"day toggle '{c}' not found in dialog")
-            if state[c] != (c in days):
-                self.click_day_toggle(c)
-                time.sleep(0.15)
-        state = self.dialog_day_state()
-        bad = [c for c in DAY_ORDER if state[c] != (c in days)]
+            if before[c] != (c in days):
+                self.js_click(self.day_link(dlg, c))
+                time.sleep(0.2)
+        after = self.dialog_day_state(dlg)
+        bad = [c for c in DAY_ORDER if after[c] != (c in days)]
         if bad:
-            raise RuntimeError("could not set day toggles for: " + ", ".join(bad))
+            locked = [c for c in bad if "disabled-day-of-week" in (self.day_link(dlg, c).get_attribute("class") or "")]
+            extra = f" (ASAP marks {', '.join(locked)} as disabled)" if locked else ""
+            raise RuntimeError("could not set day toggles for " + ", ".join(bad) + extra)
+
+    def set_enrollments(self, dlg, want):
+        box = dlg.find_element(By.XPATH, ".//input[@formcontrolname='CopyEnrollments']")
+        if box.is_selected() != want:
+            self.safe_click(box, "Copy existing enrollments")
 
     def copy_class(self, url, opts):
         c = self.cfg
@@ -325,17 +342,25 @@ class Bot:
         item = self.step("find 'Copy this class'", self.wait.until, EC.presence_of_element_located(
             (By.XPATH, f"//a[normalize-space(.)={t}]")))
         self.js_click(item)
+        dlg = self.step("open the Copy class popup", self.dialog)
         if opts["new_period"]:
-            self.step("set new time period", self.pick_dropdown, c["label_time_period"], opts["new_period"])
-        self.step("set start date", lambda: self.type_into(self.field_by_label(c["label_start_date"]), fmt_date(start)))
-        self.step("set end date", lambda: self.type_into(self.field_by_label(c["label_end_date"]), fmt_date(end)))
+            self.step("set new time period", self.set_time_period, dlg, opts["new_period"])
+        self.step("set start date", self.set_date, dlg, "StartDate", start)
+        self.step("set end date", self.set_date, dlg, "EndDate", end)
         if opts["code"]:
-            self.step("set class code", lambda: self.type_into(self.field_by_label(c["label_class_code"]), opts["code"]))
+            box = dlg.find_element(By.XPATH, ".//kendo-textbox[@formcontrolname='ClassCode']//input")
+            self.step("set class code", self.type_into, box, opts["code"])
         if opts["fix_days"]:
-            self.step("fix day toggles", self.fix_day_toggles, days)
-        self.step("set copy enrollments", self.set_checkbox, c["label_copy_enrollments"], opts["enrollments"])
-        self.step("click Copy class", self.click_text, c["copy_submit_text"])
-        time.sleep(2)
+            self.step("fix day toggles", self.fix_day_toggles, dlg, days)
+        self.step("set copy enrollments", self.set_enrollments, dlg, opts["enrollments"])
+        submit = xpath_literal(c["copy_submit_text"])
+        btn = dlg.find_element(By.XPATH, f".//kendo-dialog-actions//button[normalize-space(.)={submit}]")
+        self.step("click Copy class", self.safe_click, btn, "Copy class")
+        try:
+            self.wait.until(EC.invisibility_of_element(dlg))
+        except Exception:
+            raise RuntimeError("the Copy class popup did not close (ASAP may have shown an error)")
+        time.sleep(1)
 
 
 class Worker(threading.Thread):
