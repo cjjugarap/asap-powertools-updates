@@ -599,29 +599,42 @@ class Bot:
         # Open "Copy this class". The menu item can be hidden until the ellipsis
         # is clicked, so click it directly with JavaScript.
         t = xpath_literal(c["copy_menu_text"])
-        # ASAP sometimes leaves out the ellipsis menu; refreshing the page brings it back.
-        item = None
-        for attempt in range(5):
+        # ASAP is flaky here: the ellipsis menu can be missing, and the Time Period
+        # list can stay empty. Either way, refreshing the class page fixes it, so
+        # try the whole "open the popup and pick the period" part a few times.
+        dlg = None
+        for round_ in range(3):
             try:
-                item = WebDriverWait(self.driver, 8).until(EC.presence_of_element_located(
-                    (By.XPATH, f"//a[normalize-space(.)={t}]")))
+                item = None
+                for attempt in range(4):
+                    try:
+                        item = WebDriverWait(self.driver, 8).until(EC.presence_of_element_located(
+                            (By.XPATH, f"//a[normalize-space(.)={t}]")))
+                        break
+                    except Exception:
+                        if attempt < 3:
+                            self.log("  the menu is missing; refreshing the page...")
+                            self.driver.refresh()
+                            time.sleep(2)
+                if item is None:
+                    seen = self.driver.execute_script(
+                        "return [...document.querySelectorAll('class-detail-header li a, .options li a')]"
+                        ".map(a=>(a.textContent||'').trim()).filter(x=>x);")
+                    self.log(f"  page: {self.driver.current_url}")
+                    self.log("  menu items on this page: " + (", ".join(seen) if seen else "(none found)"))
+                    raise RuntimeError("could not find 'Copy this class' on the class page")
+                self.js_click(item)
+                dlg = self.dialog()
+                if opts["new_period"]:
+                    self.set_time_period(dlg, opts["new_period"])
                 break
-            except Exception:
-                if attempt < 4:
-                    self.log("  the menu is missing; refreshing the page...")
-                    self.driver.refresh()
-                    time.sleep(2)
-        if item is None:
-            seen = self.driver.execute_script(
-                "return [...document.querySelectorAll('class-detail-header li a, .options li a')]"
-                ".map(a=>(a.textContent||'').trim()).filter(x=>x);")
-            self.log(f"  page: {self.driver.current_url}")
-            self.log("  menu items on this page: " + (", ".join(seen) if seen else "(none found)"))
-            raise RuntimeError("could not find 'Copy this class' on the class page")
-        self.js_click(item)
-        dlg = self.step("open the Copy class popup", self.dialog)
-        if opts["new_period"]:
-            self.step("set new time period", self.set_time_period, dlg, opts["new_period"])
+            except Exception as e:
+                if round_ == 2:
+                    raise RuntimeError(f"could not open the Copy class popup and set the time period: "
+                                       f"{str(e).splitlines()[0] if str(e) else type(e).__name__}")
+                self.log("  the Copy popup did not load properly; refreshing the page and trying again...")
+                self.driver.refresh()
+                time.sleep(3)
         self.step("set start date", self.set_date, dlg, "StartDate", start)
         self.step("set end date", self.set_date, dlg, "EndDate", end)
         if code:
