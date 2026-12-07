@@ -65,7 +65,7 @@ DEFAULT_CONFIG = {
     # you only have to sign into ASAP the first time. Delete it to log out.
     "profile_dir": "chrome_profile",
     # Text of the buttons / menu items
-    "filters_button_text": "Filters",
+    "filters_trigger_xpath": "//dt[contains(@class,'filters-trigger')]/a",
     "copy_menu_text": "Copy this class",
     "copy_submit_text": "Copy class",
     # XPath guesses. Adjust if the tool can't find things.
@@ -75,8 +75,6 @@ DEFAULT_CONFIG = {
     "days_xpath": "//span[contains(@class,'calendar') and contains(@class,'span-info')]",
     # The Copy class popup (found by its Close / Copy class buttons)
     "dialog_xpath": "//form[.//kendo-dialog-actions]",
-    # Label of the time period control inside the Filters panel
-    "filter_label_time_period": "Time Period",
 }
 
 
@@ -278,15 +276,36 @@ class Bot:
         raise RuntimeError(f"time period '{name}' not found on the Terms page")
 
     # ----- classes list -----
-    def apply_filter(self, time_period):
-        self.step("click the Filters button", self.click_text, self.cfg["filters_button_text"])
+    def open_filters(self):
+        trigger = self.wait.until(EC.element_to_be_clickable((By.XPATH, self.cfg["filters_trigger_xpath"])))
+        self.safe_click(trigger, "Filters")
         time.sleep(0.5)
-        self.step(f"set filter time period to '{time_period}'",
-                  self.pick_dropdown, self.cfg["filter_label_time_period"], time_period)
+
+    def set_filter(self, placeholder, value):
+        """Type into one of the Filters panel combo boxes (found by placeholder) and pick the match."""
+        xp = f"//kendo-combobox//input[@placeholder={xpath_literal(placeholder)}]"
+        found = self.driver.find_elements(By.XPATH, xp)
+        if not found or not found[0].is_displayed():
+            self.open_filters()
+            found = self.driver.find_elements(By.XPATH, xp)
+        if not found:
+            raise RuntimeError(f"no '{placeholder}' filter box found")
+        box = found[0]
+        self.safe_click(box, placeholder)
+        box.send_keys(Keys.CONTROL, "a")
+        box.send_keys(value)
+        time.sleep(0.6)
+        self.click_option(value)
         time.sleep(1.5)  # let the list refresh
 
-    def list_classes(self, name_filter):
-        """[(name, detail_url)] for each visible row that links to a class page."""
+    def apply_filters(self, period, instructor):
+        if period:
+            self.step(f"set filter time period to '{period}'", self.set_filter, "Time Period", period)
+        if instructor:
+            self.step(f"set filter instructor to '{instructor}'", self.set_filter, "Instructor", instructor)
+
+    def page_classes(self, name_filter):
+        """[(name, detail_url)] for the visible rows on the current page of the list."""
         out = []
         for r in self.driver.find_elements(By.XPATH, self.cfg["row_xpath"]):
             if not r.is_displayed():
@@ -298,6 +317,30 @@ class Bot:
                 continue
             lines = (r.text or "").strip().splitlines()
             out.append((lines[0] if lines else "(blank)", links[0].get_attribute("href")))
+        return out
+
+    def first_row_text(self):
+        rows = self.driver.find_elements(By.XPATH, self.cfg["row_xpath"])
+        return rows[0].text if rows else ""
+
+    def list_classes(self, name_filter):
+        """All matching classes, following the list's pages ("Page 1 of 2")."""
+        out, seen = [], set()
+        next_xp = "//kendo-datapager//button[@title='Go to the next page']"
+        for _ in range(100):
+            for name, url in self.page_classes(name_filter):
+                if url not in seen:
+                    seen.add(url)
+                    out.append((name, url))
+            nxt = self.driver.find_elements(By.XPATH, next_xp)
+            if not nxt or "k-state-disabled" in (nxt[0].get_attribute("class") or ""):
+                break
+            before = self.first_row_text()
+            self.safe_click(nxt[0], "next page")
+            try:
+                WebDriverWait(self.driver, 8).until(lambda d: self.first_row_text() != before)
+            except Exception:
+                break
         return out
 
     # ----- one class -----
@@ -463,11 +506,13 @@ class Worker(threading.Thread):
             time.sleep(2)
             if bot.on_login_page():
                 raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
-        if opts["filter_period"]:
-            self.log(f"Filtering to time period: {opts['filter_period']}")
-            bot.apply_filter(opts["filter_period"])
+        if opts["filter_period"] or opts["instructor"]:
+            self.log("Filtering: " + ", ".join(
+                x for x in (f"time period '{opts['filter_period']}'" if opts["filter_period"] else "",
+                            f"instructor '{opts['instructor']}'" if opts["instructor"] else "") if x))
+            bot.apply_filters(opts["filter_period"], opts["instructor"])
         else:
-            self.log("No filter time period given; using the list as it is on screen.")
+            self.log("No filters given; using the list as it is on screen.")
 
     def scan(self, bot, opts):
         self.filter_step(bot, opts)
@@ -523,6 +568,7 @@ class App(tk.Tk):
         fields = [
             ("filter_period", "Roll over FROM time period", "Fall Semester 26-27"),
             ("new_period", "Copy INTO time period", "Spring Semester 2027"),
+            ("instructor", "Only this instructor (optional)", ""),
             ("first_day", "New period FIRST day (blank = look up)", ""),
             ("last_day", "New period LAST day (blank = look up)", ""),
             ("skip", "Skip dates, e.g. holidays (optional)", ""),
