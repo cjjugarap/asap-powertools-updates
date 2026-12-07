@@ -58,6 +58,8 @@ DAY_ORDER = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
 DEFAULT_CONFIG = {
     "classes_url": "https://admin.asapconnected.com/classes",
+    # Where the tool looks up a time period's first/last day by name
+    "terms_url": "https://admin.asapconnected.com/setup-term",
     "timeout_seconds": 15,
     # Folder (next to this script) where Chrome keeps its own saved login, so
     # you only have to sign into ASAP the first time. Delete it to log out.
@@ -96,7 +98,14 @@ def xpath_literal(s):
 # ----- pure date logic (no browser needed) -----------------------------------
 
 def parse_date(text):
-    return datetime.strptime(text.strip(), "%m/%d/%Y").date()
+    """M/D/YYYY, or M/D/YY as shown on ASAP's Terms page."""
+    text = text.strip()
+    for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(f"'{text}' is not a date like 1/4/2027")
 
 
 def fmt_date(d):
@@ -240,6 +249,33 @@ class Bot:
             return bool(self.driver.find_elements(By.CSS_SELECTOR, "input[type='password']"))
         except Exception:
             return False
+
+    # ----- Terms page -----
+    def lookup_term(self, name):
+        """Open the Terms page and return (first_day, last_day) of the time period `name`."""
+        self.driver.get(self.cfg["terms_url"])
+        cells = "//td[@data-col-name='Description']//a"
+        self.wait.until(EC.presence_of_element_located((By.XPATH, cells)))
+        match = f"{cells}[normalize-space(.)={xpath_literal(name)}]"
+        next_xp = "(//nav[contains(@class,'pagination')])[last()]//li[contains(@class,'next')]/a"
+        for _ in range(60):
+            hits = [e for e in self.driver.find_elements(By.XPATH, match) if e.is_displayed()]
+            if hits:
+                row = hits[0].find_element(By.XPATH, "./ancestor::tr[1]")
+                get = lambda col: row.find_element(
+                    By.XPATH, f".//td[@data-col-name='{col}']").text.strip()
+                return parse_date(get("StartDate")), parse_date(get("EndDate"))
+            first = self.driver.find_elements(By.XPATH, cells)[0].text
+            nxt = self.driver.find_elements(By.XPATH, next_xp)
+            if not nxt:
+                break
+            self.safe_click(nxt[0], "Next page")
+            try:
+                WebDriverWait(self.driver, 5).until(
+                    lambda d: d.find_elements(By.XPATH, cells)[0].text != first)
+            except Exception:
+                break  # page didn't change: we were on the last page
+        raise RuntimeError(f"time period '{name}' not found on the Terms page")
 
     # ----- classes list -----
     def apply_filter(self, time_period):
@@ -441,6 +477,12 @@ class Worker(threading.Thread):
             self.log("  - " + name)
 
     def rollover(self, bot, opts):
+        if not opts["first_day"] or not opts["last_day"]:
+            self.log(f"Looking up '{opts['new_period']}' on the Terms page...")
+            f, l = bot.step("look up the new time period's dates", bot.lookup_term, opts["new_period"])
+            opts["first_day"] = opts["first_day"] or f
+            opts["last_day"] = opts["last_day"] or l
+            self.log(f"  first day {fmt_date(opts['first_day'])}, last day {fmt_date(opts['last_day'])}")
         self.filter_step(bot, opts)
         classes = bot.list_classes(opts["name_filter"])
         if opts["limit"]:
@@ -481,8 +523,8 @@ class App(tk.Tk):
         fields = [
             ("filter_period", "Roll over FROM time period", "Fall Semester 26-27"),
             ("new_period", "Copy INTO time period", "Spring Semester 2027"),
-            ("first_day", "New period FIRST day (M/D/YYYY)", ""),
-            ("last_day", "New period LAST day (M/D/YYYY)", ""),
+            ("first_day", "New period FIRST day (blank = look up)", ""),
+            ("last_day", "New period LAST day (blank = look up)", ""),
             ("skip", "Skip dates, e.g. holidays (optional)", ""),
             ("code", "Class code (blank = keep)", ""),
             ("name_filter", "Only classes containing (optional)", ""),
@@ -549,16 +591,18 @@ class App(tk.Tk):
         o = self.options()
         if kind == "run":
             try:
-                o["first_day"] = parse_date(o["first_day"])
-                o["last_day"] = parse_date(o["last_day"])
+                for k in ("first_day", "last_day"):
+                    o[k] = parse_date(o[k]) if o[k] else None
                 o["skip"] = parse_skip_dates(o["skip"])
-                if o["first_day"] > o["last_day"]:
+                if o["first_day"] and o["last_day"] and o["first_day"] > o["last_day"]:
                     raise ValueError("first day is after last day")
+                if not (o["first_day"] and o["last_day"]) and not o["new_period"]:
+                    raise ValueError("fill in the 'Copy INTO time period' name so the dates can be looked up")
             except ValueError as e:
                 return messagebox.showinfo(
-                    "Check the dates",
-                    f"Enter the new time period's first and last day as M/D/YYYY "
-                    f"(skip dates are optional).\n\n{e}")
+                    "Check the settings",
+                    f"Leave the first/last day blank to look them up, or enter them as "
+                    f"M/D/YYYY (skip dates are optional).\n\n{e}")
             if not o["dry_run"] and not messagebox.askyesno(
                     "Really copy classes?",
                     f"This will copy classes into '{o['new_period']}'"
