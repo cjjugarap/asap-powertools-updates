@@ -3,18 +3,22 @@
 #
 # What it automates (the same steps you do by hand):
 #   1. On https://admin.asapconnected.com/classes, click Filters and pick the
-#      time period you want to work from. That gives a list of classes.
-#   2. For each class: select it, click the ellipsis (3 dots) button, choose
-#      "Copy this class", then fill in the Copy class dialog (time period,
-#      start date, end date, optional class code, "Copy Existing Enrollments")
-#      and click "Copy class".
+#      time period you want to roll over FROM. That gives a list of classes.
+#   2. For each class it opens the class's detail page and reads the class days
+#      (e.g. "Mo Tu We Th"), because the Copy dialog's day toggles can't be trusted.
+#   3. It works out that class's new start/end dates: the first and last day the
+#      class actually meets inside the new time period's first/last day.
+#   4. It uses "Copy this class", fills the Copy class dialog (time period, dates,
+#      optional class code, "Copy Existing Enrollments"), fixes the day toggles
+#      to match the real class days, and clicks "Copy class".
 #
 # How to use it:
-#   1. Click "1. Open browser", log into ASAP, and leave it on the Classes page.
+#   1. Click "1. Open browser", log into ASAP (it remembers you next time).
 #   2. Fill in the boxes. Leave "Class code" blank to keep each class's code.
-#   3. Click "Scan list" to see which classes the tool can see (nothing is copied).
-#   4. Click "2. Start rollover". "Dry run" is on by default: it only lists what
-#      it WOULD copy. Untick it to really copy.
+#   3. Click "Scan list" to see which classes it can see (nothing is copied).
+#   4. Click "2. Start rollover". "Dry run" is on by default: it opens each class,
+#      reads its days, and prints the dates it WOULD use, without copying.
+#      Untick Dry run to really copy.
 #
 # Setup (one time):
 #   py -m pip install selenium
@@ -23,22 +27,23 @@
 #   py class_rollover.py
 #
 # class_rollover_config.json (created next to this file on first run) holds the
-# button/menu text and the XPath guesses used to find things on the page. If a
-# step can't find its target, that is the file to adjust.
+# button text and the XPath guesses used to find things on the page. If a step
+# can't find its target, that is the file to adjust.
 
 import json
 import os
 import queue
+import re
 import threading
 import time
 import tkinter as tk
+from datetime import datetime, timedelta
 from tkinter import messagebox, scrolledtext, ttk
 
 from selenium import webdriver
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
     StaleElementReferenceException,
-    TimeoutException,
 )
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -47,6 +52,9 @@ from selenium.webdriver.support.ui import Select, WebDriverWait
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "class_rollover_config.json")
+
+DAY_CODES = {"Mo": 0, "Tu": 1, "We": 2, "Th": 3, "Fr": 4, "Sa": 5, "Su": 6}
+DAY_ORDER = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
 DEFAULT_CONFIG = {
     "classes_url": "https://admin.asapconnected.com/classes",
@@ -60,12 +68,9 @@ DEFAULT_CONFIG = {
     "copy_submit_text": "Copy class",
     # XPath guesses. Adjust if the tool can't find things.
     "row_xpath": "//table//tbody/tr[.//td]",
-    "row_checkbox_xpath": ".//input[@type='checkbox']",
-    "ellipsis_xpath": (
-        "//button[normalize-space(.)='...' or normalize-space(.)='⋯' "
-        "or contains(@aria-label,'More') or contains(@aria-label,'more') "
-        "or contains(@class,'ellipsis') or contains(@class,'more')]"
-    ),
+    "row_link_xpath": ".//a[contains(@href,'/classes/detail/')]",
+    # On a class detail page: the element that reads like "Mo Tu We Th"
+    "days_xpath": "//span[contains(@class,'calendar') and contains(@class,'span-info')]",
     # Labels on the Copy class dialog
     "label_time_period": "Time Period",
     "label_start_date": "Start Date",
@@ -90,6 +95,45 @@ def xpath_literal(s):
     if "'" not in s:
         return f"'{s}'"
     return "concat(" + ", \"'\", ".join(f"'{p}'" for p in s.split("'")) + ")"
+
+
+# ----- pure date logic (no browser needed) -----------------------------------
+
+def parse_date(text):
+    return datetime.strptime(text.strip(), "%m/%d/%Y").date()
+
+
+def fmt_date(d):
+    return f"{d.month}/{d.day}/{d.year}"
+
+
+def parse_skip_dates(text):
+    out = set()
+    for part in re.split(r"[,\s;]+", text or ""):
+        if part:
+            out.add(parse_date(part))
+    return out
+
+
+def parse_days(text):
+    """'Mo Tu We Th' -> {'Mo','Tu','We','Th'}"""
+    return set(re.findall(r"\b(Mo|Tu|We|Th|Fr|Sa|Su)\b", text or ""))
+
+
+def plan_dates(days, first, last, skip=()):
+    """First and last date inside [first, last] on which the class meets."""
+    wanted = {DAY_CODES[d] for d in days}
+    if not wanted:
+        raise ValueError("class has no meeting days")
+    meets = []
+    d = first
+    while d <= last:
+        if d.weekday() in wanted and d not in skip:
+            meets.append(d)
+        d += timedelta(days=1)
+    if not meets:
+        raise ValueError("class never meets inside that date range")
+    return meets[0], meets[-1]
 
 
 class Bot:
@@ -118,7 +162,10 @@ class Bot:
         if last:
             raise last
 
-    def type_into(self, el, text, label="input"):
+    def js_click(self, el):
+        self.driver.execute_script("arguments[0].click();", el)
+
+    def type_into(self, el, text):
         self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
         el.click()
         el.send_keys(Keys.CONTROL, "a")
@@ -126,13 +173,13 @@ class Bot:
         el.send_keys(text)
         el.send_keys(Keys.TAB)
 
-    def click_text(self, text, tags="button | //a | //*[@role='menuitem'] | //li"):
+    def click_text(self, text):
         """Click the first visible clickable thing whose text contains `text`."""
         t = xpath_literal(text)
-        xp = f"//button[contains(normalize-space(.), {t})] | //a[contains(normalize-space(.), {t})] " \
-             f"| //*[@role='menuitem'][contains(normalize-space(.), {t})] " \
-             f"| //li[contains(normalize-space(.), {t})] " \
-             f"| //input[(@type='submit' or @type='button') and contains(@value, {t})]"
+        xp = (f"//button[contains(normalize-space(.), {t})] | //a[contains(normalize-space(.), {t})] "
+              f"| //*[@role='menuitem'][contains(normalize-space(.), {t})] "
+              f"| //li[contains(normalize-space(.), {t})] "
+              f"| //input[(@type='submit' or @type='button') and contains(@value, {t})]")
         el = self.wait.until(EC.element_to_be_clickable((By.XPATH, xp)))
         self.safe_click(el, text)
 
@@ -165,20 +212,12 @@ class Bot:
     def set_checkbox(self, label, want):
         box = self.field_by_label(label)
         if box.get_attribute("type") != "checkbox":
-            # label text may sit right before the checkbox
             box = self.driver.find_element(
                 By.XPATH, f"//*[contains(normalize-space(.), {xpath_literal(label)})]"
                           f"/following::input[@type='checkbox'][1]")
         if box.is_selected() != want:
             self.safe_click(box, label)
 
-    def on_login_page(self):
-        try:
-            return bool(self.driver.find_elements(By.CSS_SELECTOR, "input[type='password']"))
-        except Exception:
-            return False
-
-    # ----- page steps -----
     def step(self, what, fn, *a):
         """Run one step; on failure say WHICH step failed."""
         try:
@@ -187,6 +226,13 @@ class Bot:
             msg = str(e).splitlines()[0] if str(e) else type(e).__name__
             raise RuntimeError(f"step '{what}' failed: {msg}") from e
 
+    def on_login_page(self):
+        try:
+            return bool(self.driver.find_elements(By.CSS_SELECTOR, "input[type='password']"))
+        except Exception:
+            return False
+
+    # ----- classes list -----
     def apply_filter(self, time_period):
         self.step("click the Filters button", self.click_text, self.cfg["filters_button_text"])
         time.sleep(0.5)
@@ -194,45 +240,102 @@ class Bot:
                   self.pick_dropdown, self.cfg["filter_label_time_period"], time_period)
         time.sleep(1.5)  # let the list refresh
 
-    def rows(self):
-        return self.driver.find_elements(By.XPATH, self.cfg["row_xpath"])
-
-    def row_name(self, row):
-        text = (row.text or "").strip().splitlines()
-        return text[0] if text else "(blank)"
-
-    def matching_rows(self, name_filter):
+    def list_classes(self, name_filter):
+        """[(name, detail_url)] for each visible row that links to a class page."""
         out = []
-        for r in self.rows():
+        for r in self.driver.find_elements(By.XPATH, self.cfg["row_xpath"]):
             if not r.is_displayed():
                 continue
             if name_filter and name_filter.lower() not in (r.text or "").lower():
                 continue
-            out.append(r)
+            links = r.find_elements(By.XPATH, self.cfg["row_link_xpath"])
+            if not links:
+                continue
+            lines = (r.text or "").strip().splitlines()
+            out.append((lines[0] if lines else "(blank)", links[0].get_attribute("href")))
         return out
 
-    def copy_one(self, row, opts):
-        # 1. select the class
-        boxes = row.find_elements(By.XPATH, self.cfg["row_checkbox_xpath"])
-        self.safe_click(boxes[0] if boxes else row, "class row")
-        # 2. ellipsis -> Copy this class
-        ellipsis = self.wait.until(EC.element_to_be_clickable((By.XPATH, self.cfg["ellipsis_xpath"])))
-        self.safe_click(ellipsis, "ellipsis button")
-        self.click_text(self.cfg["copy_menu_text"])
-        # 3. fill the Copy class dialog
+    # ----- one class -----
+    def read_class_days(self):
+        el = self.wait.until(EC.presence_of_element_located((By.XPATH, self.cfg["days_xpath"])))
+        text = self.driver.execute_script("return arguments[0].innerText || arguments[0].textContent;", el)
+        days = parse_days(text)
+        if not days:
+            raise RuntimeError(f"could not read class days (saw '{text}')")
+        return days
+
+    def dialog_day_state(self):
+        """Which weekday toggles in the Copy dialog look turned on (coloured circle)."""
+        js = """
+        const code = arguments[0];
+        const els = [...document.querySelectorAll('a,span,label,div,button,li')]
+          .filter(e => e.children.length === 0 && e.textContent.trim() === code && e.offsetParent !== null);
+        const el = els[els.length - 1];
+        if (!el) return null;
+        let x = el;
+        for (let i = 0; i < 3 && x; i++) {
+          const m = getComputedStyle(x).backgroundColor.match(/rgba?\\(([^)]+)\\)/);
+          if (m) {
+            const p = m[1].split(',').map(parseFloat);
+            const a = p.length > 3 ? p[3] : 1;
+            const white = p[0] >= 240 && p[1] >= 240 && p[2] >= 240;
+            if (a > 0.05 && !white) return true;
+          }
+          x = x.parentElement;
+        }
+        return false;
+        """
+        return {c: self.driver.execute_script(js, c) for c in DAY_ORDER}
+
+    def click_day_toggle(self, code):
+        js = """
+        const code = arguments[0];
+        const els = [...document.querySelectorAll('a,span,label,div,button,li')]
+          .filter(e => e.children.length === 0 && e.textContent.trim() === code && e.offsetParent !== null);
+        const el = els[els.length - 1];
+        if (el) el.click();
+        """
+        self.driver.execute_script(js, code)
+
+    def fix_day_toggles(self, days):
+        state = self.dialog_day_state()
+        shown = " ".join(c for c in DAY_ORDER if state.get(c))
+        self.log(f"  dialog had days: {shown or '(none)'}")
+        for c in DAY_ORDER:
+            if state.get(c) is None:
+                raise RuntimeError(f"day toggle '{c}' not found in dialog")
+            if state[c] != (c in days):
+                self.click_day_toggle(c)
+                time.sleep(0.15)
+        state = self.dialog_day_state()
+        bad = [c for c in DAY_ORDER if state[c] != (c in days)]
+        if bad:
+            raise RuntimeError("could not set day toggles for: " + ", ".join(bad))
+
+    def copy_class(self, url, opts):
         c = self.cfg
+        self.driver.get(url)
+        days = self.step("read class days", self.read_class_days)
+        start, end = plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
+        day_text = " ".join(d for d in DAY_ORDER if d in days)
+        self.log(f"  days {day_text} -> start {fmt_date(start)}, end {fmt_date(end)}")
+        # Open "Copy this class". The menu item can be hidden until the ellipsis
+        # is clicked, so click it directly with JavaScript.
+        t = xpath_literal(c["copy_menu_text"])
+        item = self.step("find 'Copy this class'", self.wait.until, EC.presence_of_element_located(
+            (By.XPATH, f"//a[normalize-space(.)={t}]")))
+        self.js_click(item)
         if opts["new_period"]:
-            self.pick_dropdown(c["label_time_period"], opts["new_period"])
-        if opts["start"]:
-            self.type_into(self.field_by_label(c["label_start_date"]), opts["start"], "start date")
-        if opts["end"]:
-            self.type_into(self.field_by_label(c["label_end_date"]), opts["end"], "end date")
+            self.step("set new time period", self.pick_dropdown, c["label_time_period"], opts["new_period"])
+        self.step("set start date", lambda: self.type_into(self.field_by_label(c["label_start_date"]), fmt_date(start)))
+        self.step("set end date", lambda: self.type_into(self.field_by_label(c["label_end_date"]), fmt_date(end)))
         if opts["code"]:
-            self.type_into(self.field_by_label(c["label_class_code"]), opts["code"], "class code")
-        self.set_checkbox(c["label_copy_enrollments"], opts["enrollments"])
-        # 4. submit
-        self.click_text(c["copy_submit_text"])
-        time.sleep(1.5)
+            self.step("set class code", lambda: self.type_into(self.field_by_label(c["label_class_code"]), opts["code"]))
+        if opts["fix_days"]:
+            self.step("fix day toggles", self.fix_day_toggles, days)
+        self.step("set copy enrollments", self.set_checkbox, c["label_copy_enrollments"], opts["enrollments"])
+        self.step("click Copy class", self.click_text, c["copy_submit_text"])
+        time.sleep(2)
 
 
 class Worker(threading.Thread):
@@ -257,11 +360,7 @@ class Worker(threading.Thread):
         bot = Bot(driver, self.cfg, self.log)
         driver.get(self.cfg["classes_url"])
         time.sleep(2)
-        if bot.on_login_page():
-            self.log("Browser open. Log into ASAP (it will remember you next time), "
-                     "then leave it on the Classes page.")
-        else:
-            self.log("Browser open. If you are not logged in yet, log into ASAP now.")
+        self.log("Browser open. If you are not logged in yet, log into ASAP now.")
         while True:
             cmd = self.cmds.get()
             if cmd[0] == "quit":
@@ -296,7 +395,8 @@ class Worker(threading.Thread):
     def filter_step(self, bot, opts):
         if bot.on_login_page():
             raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
-        if "/classes" not in bot.driver.current_url.lower():
+        url = bot.driver.current_url.lower()
+        if "/classes" not in url or "/detail/" in url:
             self.log("Going to the Classes page...")
             bot.driver.get(self.cfg["classes_url"])
             time.sleep(2)
@@ -310,48 +410,43 @@ class Worker(threading.Thread):
 
     def scan(self, bot, opts):
         self.filter_step(bot, opts)
-        rows = bot.matching_rows(opts["name_filter"])
-        self.log(f"Found {len(rows)} class(es):")
-        for r in rows:
-            self.log("  - " + bot.row_name(r))
+        classes = bot.list_classes(opts["name_filter"])
+        self.log(f"Found {len(classes)} class(es):")
+        for name, _url in classes:
+            self.log("  - " + name)
 
     def rollover(self, bot, opts):
         self.filter_step(bot, opts)
-        names = [bot.row_name(r) for r in bot.matching_rows(opts["name_filter"])]
+        classes = bot.list_classes(opts["name_filter"])
         if opts["limit"]:
-            names = names[:opts["limit"]]
-        self.log(f"{len(names)} class(es) to roll over.")
+            classes = classes[:opts["limit"]]
+        self.log(f"{len(classes)} class(es) to roll over.")
         done = failed = 0
-        for i, name in enumerate(names, 1):
-            if opts["dry_run"]:
-                self.log(f"[dry run] {i}/{len(names)}: would copy '{name}'")
-                continue
+        for i, (name, url) in enumerate(classes, 1):
+            self.log(f"{i}/{len(classes)}: {name}")
             try:
-                # Re-find the row each time: the list can refresh after a copy.
-                row = next((r for r in bot.matching_rows(opts["name_filter"])
-                            if bot.row_name(r) == name), None)
-                if row is None:
-                    raise RuntimeError("class not found in list")
-                bot.copy_one(row, opts)
+                if opts["dry_run"]:
+                    bot.driver.get(url)
+                    days = bot.step("read class days", bot.read_class_days)
+                    s, e = plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
+                    self.log(f"  [dry run] days {' '.join(d for d in DAY_ORDER if d in days)}"
+                             f" -> would copy with start {fmt_date(s)}, end {fmt_date(e)}")
+                else:
+                    bot.copy_class(url, opts)
+                    self.log("  copied")
                 done += 1
-                self.log(f"OK   {i}/{len(names)}: {name}")
-            except Exception as e:
+            except Exception as ex:
                 failed += 1
-                self.log(f"FAIL {i}/{len(names)}: {name} ({str(e).splitlines()[0] if str(e) else type(e).__name__})")
-                try:
-                    bot.driver.get(self.cfg["classes_url"])
-                    time.sleep(1.5)
-                    self.filter_step(bot, opts)
-                except Exception:
-                    pass
-        self.log(f"Done. {done} copied, {failed} failed." if not opts["dry_run"] else "Dry run done.")
+                self.log(f"  FAIL: {str(ex).splitlines()[0] if str(ex) else type(ex).__name__}")
+        label = "Dry run done" if opts["dry_run"] else "Done"
+        self.log(f"{label}. {done} ok, {failed} failed.")
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("ASAP Class Rollover")
-        self.geometry("660x560")
+        self.geometry("680x640")
         self.cfg = load_config()
         self.cmds, self.logq, self.worker = queue.Queue(), queue.Queue(), None
 
@@ -359,10 +454,11 @@ class App(tk.Tk):
         form.pack(fill="x", padx=8, pady=(8, 0))
         self.vars = {}
         fields = [
-            ("filter_period", "Roll over FROM time period", "Fall Semester 25-26"),
-            ("new_period", "Copy INTO time period", "Fall Semester 26-27"),
-            ("start", "Start date", "9/8/2026"),
-            ("end", "End date", "12/12/2026"),
+            ("filter_period", "Roll over FROM time period", "Fall Semester 26-27"),
+            ("new_period", "Copy INTO time period", "Spring Semester 2027"),
+            ("first_day", "New period FIRST day (M/D/YYYY)", ""),
+            ("last_day", "New period LAST day (M/D/YYYY)", ""),
+            ("skip", "Skip dates, e.g. holidays (optional)", ""),
             ("code", "Class code (blank = keep)", ""),
             ("name_filter", "Only classes containing (optional)", ""),
             ("limit", "Max classes (optional)", ""),
@@ -374,8 +470,11 @@ class App(tk.Tk):
             self.vars[key] = v
         form.columnconfigure(1, weight=1)
         self.enroll = tk.BooleanVar(value=True)
+        self.fixdays = tk.BooleanVar(value=True)
         ttk.Checkbutton(form, text="Copy existing enrollments (rolls students over)",
                         variable=self.enroll).grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(form, text="Fix the dialog's day toggles to match the class's real days",
+                        variable=self.fixdays).grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w")
 
         bar = ttk.Frame(self, padding=(8, 8))
         bar.pack(fill="x")
@@ -384,7 +483,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="Save page snapshot", command=lambda: self.send("snap")).pack(side="left")
         ttk.Button(bar, text="2. Start rollover", command=lambda: self.send("run")).pack(side="left", padx=6)
         self.dry = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="Dry run (don't copy anything)", variable=self.dry).pack(side="left", padx=10)
+        ttk.Checkbutton(bar, text="Dry run", variable=self.dry).pack(side="left", padx=4)
 
         self.out = scrolledtext.ScrolledText(self, state="disabled", height=14)
         self.out.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -411,6 +510,7 @@ class App(tk.Tk):
     def options(self):
         o = {k: v.get().strip() for k, v in self.vars.items()}
         o["enrollments"] = self.enroll.get()
+        o["fix_days"] = self.fixdays.get()
         o["dry_run"] = self.dry.get()
         try:
             o["limit"] = int(o["limit"]) if o["limit"] else 0
@@ -422,8 +522,19 @@ class App(tk.Tk):
         if not (self.worker and self.worker.is_alive()):
             return messagebox.showinfo("Open browser first", "Click 'Open browser' and log into ASAP first.")
         o = self.options()
-        if kind == "run" and not o["dry_run"]:
-            if not messagebox.askyesno(
+        if kind == "run":
+            try:
+                o["first_day"] = parse_date(o["first_day"])
+                o["last_day"] = parse_date(o["last_day"])
+                o["skip"] = parse_skip_dates(o["skip"])
+                if o["first_day"] > o["last_day"]:
+                    raise ValueError("first day is after last day")
+            except ValueError as e:
+                return messagebox.showinfo(
+                    "Check the dates",
+                    f"Enter the new time period's first and last day as M/D/YYYY "
+                    f"(skip dates are optional).\n\n{e}")
+            if not o["dry_run"] and not messagebox.askyesno(
                     "Really copy classes?",
                     f"This will copy classes into '{o['new_period']}'"
                     f"{' and copy enrollments' if o['enrollments'] else ''}.\n\nContinue?"):
