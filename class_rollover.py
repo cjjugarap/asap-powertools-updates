@@ -615,6 +615,7 @@ class Worker(threading.Thread):
             self.log(f"  ({str(e).splitlines()[0] if str(e) else type(e).__name__})")
             return
         bot = Bot(driver, self.cfg, self.log)
+        restored = self.load_state(driver)
         driver.get(self.cfg["classes_url"])
         time.sleep(2)
         org = str(self.cfg.get("org_id") or "").strip()
@@ -625,12 +626,19 @@ class Worker(threading.Thread):
                     box[0].send_keys(org)
                     driver.find_element(By.ID, "continue").click()
                     self.log("Filled in the organization ID. Finish logging in now.")
+                elif restored:
+                    self.log("Restored your saved login.")
             except Exception:
                 pass
         self.log("Browser open. If you are not logged in yet, log into ASAP now.")
         while True:
-            cmd = self.cmds.get()
+            try:
+                cmd = self.cmds.get(timeout=15)
+            except queue.Empty:
+                self.save_state(driver)
+                continue
             if cmd[0] == "quit":
+                self.save_state(driver)
                 break
             try:
                 if cmd[0] == "snap":
@@ -641,10 +649,66 @@ class Worker(threading.Thread):
                     self.rollover(bot, cmd[1])
             except Exception as e:
                 self.log(f"ERROR: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+            self.save_state(driver)
         try:
             driver.quit()
         except Exception:
             pass
+
+    def _state_path(self):
+        return os.path.join(HERE, self.cfg["profile_dir"], "session_state.json")
+
+    def save_state(self, driver):
+        """Remember cookies + browser storage so the login survives closing Chrome."""
+        try:
+            if "asapconnected.com" not in driver.current_url:
+                return
+            if driver.find_elements(By.CSS_SELECTOR, "input[type='password'], input#org"):
+                return
+            data = {
+                "cookies": driver.get_cookies(),
+                "local": driver.execute_script("return JSON.stringify(window.localStorage);"),
+                "session": driver.execute_script("return JSON.stringify(window.sessionStorage);"),
+            }
+            os.makedirs(os.path.dirname(self._state_path()), exist_ok=True)
+            with open(self._state_path(), "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        except Exception:
+            pass
+
+    def load_state(self, driver):
+        """Put the saved login back. Returns True if something was restored."""
+        try:
+            with open(self._state_path(), encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return False
+        try:
+            driver.get(self.cfg["terms_url"].split("/setup-term")[0] + "/")
+            time.sleep(1)
+            for c in data.get("cookies", []):
+                c = {k: v for k, v in c.items() if k in
+                     ("name", "value", "path", "domain", "secure", "httpOnly", "expiry")}
+                c.setdefault("expiry", int(time.time()) + 8 * 3600)
+                try:
+                    driver.add_cookie(c)
+                except Exception:
+                    c.pop("domain", None)
+                    try:
+                        driver.add_cookie(c)
+                    except Exception:
+                        pass
+            for store, key in (("localStorage", "local"), ("sessionStorage", "session")):
+                try:
+                    driver.execute_script(
+                        "var d=JSON.parse(arguments[0]||'{}');"
+                        "for (var k in d) window[arguments[1]].setItem(k,d[k]);",
+                        data.get(key) or "{}", store)
+                except Exception:
+                    pass
+            return True
+        except Exception:
+            return False
 
     def snapshot(self, bot):
         """Save the current page's HTML and a screenshot, for debugging selectors."""
