@@ -160,10 +160,12 @@ def date_warnings(days, start, end):
 
 
 GRID_DEFAULT_COLUMNS = {"name": 1, "code": 3, "period": 4, "days": 5, "instructor": 11,
-                        "start_time": 6, "end_time": 7, "location": 10, "capacity": 13}
+                        "status": 2, "start_time": 6, "end_time": 7, "start_date": 8, "end_date": 9,
+                        "location": 10, "open": 12, "capacity": 13}
 GRID_HEADERS = {"name": "name", "code": "code", "period": "time period",
                 "days": "days", "instructor": "instructor", "start_time": "start time",
-                "end_time": "end time", "location": "location", "capacity": "capacity"}
+                "end_time": "end time", "location": "location", "capacity": "capacity",
+                "status": "status", "start_date": "start date", "end_date": "end date", "open": "open"}
 
 
 def column_map(titles):
@@ -183,7 +185,8 @@ def make_record(cells, cols):
 
 
 COMPARE_FIELDS = [("code", "class code"), ("days", "days"), ("start_time", "start time"),
-                  ("end_time", "end time"), ("location", "location"), ("capacity", "capacity")]
+                  ("end_time", "end time"), ("location", "location"), ("capacity", "capacity"),
+                  ("status", "status"), ("open", "open seats")]
 
 
 def compare_classes(src, dst):
