@@ -51,6 +51,9 @@ CONFIG_PATH = os.path.join(HERE, "class_rollover_config.json")
 DEFAULT_CONFIG = {
     "classes_url": "https://admin.asapconnected.com/classes",
     "timeout_seconds": 15,
+    # Folder (next to this script) where Chrome keeps its own saved login, so
+    # you only have to sign into ASAP the first time. Delete it to log out.
+    "profile_dir": "chrome_profile",
     # Text of the buttons / menu items
     "filters_button_text": "Filters",
     "copy_menu_text": "Copy this class",
@@ -169,6 +172,12 @@ class Bot:
         if box.is_selected() != want:
             self.safe_click(box, label)
 
+    def on_login_page(self):
+        try:
+            return bool(self.driver.find_elements(By.CSS_SELECTOR, "input[type='password']"))
+        except Exception:
+            return False
+
     # ----- page steps -----
     def apply_filter(self, time_period):
         self.click_text(self.cfg["filters_button_text"])
@@ -227,10 +236,23 @@ class Worker(threading.Thread):
     def run(self):
         o = webdriver.ChromeOptions()
         o.add_experimental_option("detach", True)
-        driver = webdriver.Chrome(options=o)
+        profile = os.path.join(HERE, self.cfg["profile_dir"])
+        o.add_argument(f"--user-data-dir={profile}")
+        try:
+            driver = webdriver.Chrome(options=o)
+        except Exception as e:
+            self.log("Could not start Chrome. If another window from this tool is "
+                     "still open, close it and try again.")
+            self.log(f"  ({str(e).splitlines()[0] if str(e) else type(e).__name__})")
+            return
         bot = Bot(driver, self.cfg, self.log)
         driver.get(self.cfg["classes_url"])
-        self.log("Browser open. Log into ASAP and leave it on the Classes page.")
+        time.sleep(2)
+        if bot.on_login_page():
+            self.log("Browser open. Log into ASAP (it will remember you next time), "
+                     "then leave it on the Classes page.")
+        else:
+            self.log("Browser open and already logged in. Ready.")
         while True:
             cmd = self.cmds.get()
             if cmd[0] == "quit":
@@ -248,6 +270,8 @@ class Worker(threading.Thread):
             pass
 
     def filter_step(self, bot, opts):
+        if bot.on_login_page():
+            raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
         if opts["filter_period"]:
             self.log(f"Filtering to time period: {opts['filter_period']}")
             bot.apply_filter(opts["filter_period"])
