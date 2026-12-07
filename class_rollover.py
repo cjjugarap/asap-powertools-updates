@@ -159,9 +159,11 @@ def date_warnings(days, start, end):
     return out
 
 
-GRID_DEFAULT_COLUMNS = {"name": 1, "code": 3, "period": 4, "days": 5, "instructor": 11}
+GRID_DEFAULT_COLUMNS = {"name": 1, "code": 3, "period": 4, "days": 5, "instructor": 11,
+                        "start_time": 6, "end_time": 7, "location": 10, "capacity": 13}
 GRID_HEADERS = {"name": "name", "code": "code", "period": "time period",
-                "days": "days", "instructor": "instructor"}
+                "days": "days", "instructor": "instructor", "start_time": "start time",
+                "end_time": "end time", "location": "location", "capacity": "capacity"}
 
 
 def column_map(titles):
@@ -178,6 +180,46 @@ def make_record(cells, cols):
     rec["text"] = " ".join(cells)
     rec["key"] = (rec["code"], rec["name"], rec["instructor"])
     return rec
+
+
+COMPARE_FIELDS = [("code", "class code"), ("days", "days"), ("start_time", "start time"),
+                  ("end_time", "end time"), ("location", "location"), ("capacity", "capacity")]
+
+
+def compare_classes(src, dst):
+    """Compare two class lists (from / into). Returns (only_in_src, only_in_dst, differences).
+
+    Classes are matched by name + instructor. `differences` is a list of
+    (record_from, record_into, [text, ...]) for matched classes whose details differ.
+    """
+    def keyed(recs):
+        d = {}
+        for r in recs:
+            d.setdefault((norm_text(r["name"]), norm_text(r["instructor"])), []).append(r)
+        return d
+    a, b = keyed(src), keyed(dst)
+    only_src, only_dst, diffs = [], [], []
+    for k in sorted(set(a) | set(b)):
+        xs = sorted(a.get(k, []), key=lambda r: r["code"])
+        ys = sorted(b.get(k, []), key=lambda r: r["code"])
+        for i in range(max(len(xs), len(ys))):
+            if i >= len(ys):
+                only_src.append(xs[i])
+            elif i >= len(xs):
+                only_dst.append(ys[i])
+            else:
+                x, y = xs[i], ys[i]
+                notes = []
+                for f, label in COMPARE_FIELDS:
+                    if f == "days":
+                        same = set(parse_days(x[f])) == set(parse_days(y[f]))
+                    else:
+                        same = norm_text(x[f]) == norm_text(y[f])
+                    if not same:
+                        notes.append(f"{label}: '{x[f]}' -> '{y[f]}'")
+                if notes:
+                    diffs.append((x, y, notes))
+    return only_src, only_dst, diffs
 
 
 def match_class(entry, classes):
@@ -816,6 +858,8 @@ class Worker(threading.Thread):
                     self.snapshot(bot)
                 elif cmd[0] == "scan":
                     self.scan(bot, cmd[1])
+                elif cmd[0] == "compare":
+                    self.compare(bot, cmd[1])
                 elif cmd[0] == "run":
                     self.rollover(bot, cmd[1])
             except Exception as e:
@@ -925,6 +969,32 @@ class Worker(threading.Thread):
         self.log(f"Found {len(classes)} class(es):")
         for c in classes:
             self.log(f"  - {c['name']}  {c['code']}  {c['instructor']}  {c['days']}")
+
+    def compare(self, bot, opts):
+        if not (opts["filter_period"] and opts["new_period"]):
+            raise RuntimeError("fill in both the 'from' and the 'into' time period to compare")
+        lists = []
+        for label, period in (("from", opts["filter_period"]), ("into", opts["new_period"])):
+            self.log(f"Reading the classes in '{period}' ({label})...")
+            self.filter_step(bot, dict(opts, filter_period=period), quiet=True)
+            lists.append(bot.list_classes(opts["name_filter"]))
+        src, dst = lists
+        self.log(f"{len(src)} class(es) in '{opts['filter_period']}', "
+                 f"{len(dst)} in '{opts['new_period']}'.")
+        only_src, only_dst, diffs = compare_classes(src, dst)
+        fmt = lambda c: f"{c['name']}  {c['code']}  {c['instructor']}  {c['days']}"
+        self.log(f"Only in '{opts['filter_period']}' ({len(only_src)}):" + ("" if only_src else " none"))
+        for c in only_src:
+            self.log("  - " + fmt(c))
+        self.log(f"Only in '{opts['new_period']}' ({len(only_dst)}):" + ("" if only_dst else " none"))
+        for c in only_dst:
+            self.log("  - " + fmt(c))
+        self.log(f"In both, but different ({len(diffs)}):" + ("" if diffs else " none"))
+        for x, _y, notes in diffs:
+            self.log(f"  - {x['name']} / {x['instructor']}")
+            for n in notes:
+                self.log("      " + n)
+        self.log("Compare done.")
 
     def rollover(self, bot, opts):
         schedule = opts.get("schedule")
@@ -1040,6 +1110,7 @@ class App(tk.Tk):
         bar.pack(fill="x")
         ttk.Button(bar, text="1. Open browser", command=self.open_browser).pack(side="left")
         ttk.Button(bar, text="Scan list", command=lambda: self.send("scan")).pack(side="left", padx=6)
+        ttk.Button(bar, text="Compare periods", command=lambda: self.send("compare")).pack(side="left")
         ttk.Button(bar, text="Save page snapshot", command=lambda: self.send("snap")).pack(side="left")
         ttk.Button(bar, text="2. Start rollover", command=lambda: self.send("run")).pack(side="left", padx=6)
         self.dry = tk.BooleanVar(value=True)

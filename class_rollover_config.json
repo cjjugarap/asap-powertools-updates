@@ -1,0 +1,14 @@
+{
+  "classes_url": "https://admin.asapconnected.com/classes",
+  "terms_url": "https://admin.asapconnected.com/setup-term",
+  "timeout_seconds": 15,
+  "profile_dir": "chrome_profile",
+  "org_id": "",
+  "filters_trigger_xpath": "//dt[contains(@class,'filters-trigger')]/a",
+  "copy_menu_text": "Copy this class",
+  "copy_submit_text": "Copy class",
+  "grid_row_xpath": "//kendo-grid-list//table[contains(@class,'k-grid-table')]//tbody/tr[@role='row']",
+  "details_menu_text": "View details",
+  "days_xpath": "//span[contains(@class,'calendar') and contains(@class,'span-info')]",
+  "dialog_xpath": "//form[.//kendo-dialog-actions]"
+}
