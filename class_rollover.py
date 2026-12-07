@@ -506,8 +506,28 @@ class Bot:
         current = (wrap.text or "").strip()
         if current.lower() == value.strip().lower():
             return
-        self.safe_click(wrap, "time period")
-        self.click_option(value)
+        # The list is filled in after the page finishes loading, so it can be empty
+        # at first. Open it, wait for the real choice, and retry a few times.
+        last = None
+        for attempt in range(4):
+            time.sleep(1.5 if attempt else 0.5)
+            try:
+                self.safe_click(wrap, "time period")
+                t = xpath_literal(value)
+                WebDriverWait(self.driver, 6).until(lambda d: any(
+                    e.is_displayed() for e in d.find_elements(
+                        By.XPATH, f"//li[normalize-space(.)={t}] | //*[@role='option'][normalize-space(.)={t}]")))
+                self.click_option(value)
+                break
+            except Exception as e:
+                last = e
+                try:
+                    self.driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+                except Exception:
+                    pass
+        else:
+            raise RuntimeError(f"'{value}' never showed up in the Time Period list "
+                               f"(is the name exactly as in ASAP?) {type(last).__name__}")
         time.sleep(0.3)
         now = (wrap.text or "").strip()
         if now.lower() != value.strip().lower():
