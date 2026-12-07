@@ -527,6 +527,13 @@ class Bot:
                 except Exception:
                     pass
         else:
+            try:
+                opts_seen = self.driver.execute_script(
+                    "return [...document.querySelectorAll('li[role=option], kendo-popup li')]"
+                    ".map(e=>(e.textContent||'').trim()).filter(x=>x).slice(0,40);")
+                self.log("  Time Period list showed: " + (", ".join(opts_seen) if opts_seen else "(empty)"))
+            except Exception:
+                pass
             raise RuntimeError(f"'{value}' never showed up in the Time Period list "
                                f"(is the name exactly as in ASAP?) {type(last).__name__}")
         time.sleep(0.3)
