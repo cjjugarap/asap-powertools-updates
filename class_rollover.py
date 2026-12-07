@@ -46,6 +46,7 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException,
     StaleElementReferenceException,
 )
+from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -650,10 +651,27 @@ class Bot:
             if cancel:
                 self.js_click(cancel[0])
             raise RuntimeError("could not set day toggles for " + ", ".join(bad))
-        self.js_click(d.find_element(By.XPATH, "//class-schedule-edit//a[contains(@class,'save')]"))
+        # Click Save Changes like a person would (a real click; a script click was
+        # ignored once). If the "Schedule alert" popup doesn't appear, click again.
+        time.sleep(0.5)
+        dlg = None
+        for attempt in range(3):
+            save = d.find_element(By.XPATH, "//class-schedule-edit//a[contains(@class,'save')]")
+            try:
+                self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", save)
+                time.sleep(0.3)
+                ActionChains(d).move_to_element(save).pause(0.2).click().perform()
+            except Exception:
+                self.js_click(save)
+            try:
+                dlg = WebDriverWait(d, 5).until(EC.presence_of_element_located(
+                    (By.XPATH, "//kendo-dialog[.//input[@id='future1']]")))
+                break
+            except Exception:
+                self.log("  Save Changes did not open the popup; trying again...")
+        if dlg is None:
+            raise RuntimeError("Save Changes never opened the Schedule alert popup")
         # ASAP asks which classes to apply the change to; choose past and future
-        dlg = WebDriverWait(d, 10).until(EC.presence_of_element_located(
-            (By.XPATH, "//kendo-dialog[.//input[@id='future1']]")))
         time.sleep(0.5)
         self.js_click(dlg.find_element(By.ID, "future1"))
         time.sleep(0.3)
