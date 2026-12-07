@@ -70,8 +70,8 @@ DEFAULT_CONFIG = {
     "copy_menu_text": "Copy this class",
     "copy_submit_text": "Copy class",
     # XPath guesses. Adjust if the tool can't find things.
-    "row_xpath": "//table//tbody/tr[.//td]",
-    "row_link_xpath": ".//a[contains(@href,'/classes/detail/')]",
+    "grid_row_xpath": "//kendo-grid-list//table[contains(@class,'k-grid-table')]//tbody/tr[@role='row']",
+    "details_menu_text": "View details",
     # On a class detail page: the element that reads like "Mo Tu We Th"
     "days_xpath": "//span[contains(@class,'calendar') and contains(@class,'span-info')]",
     # The Copy class popup (found by its Close / Copy class buttons)
@@ -157,18 +157,40 @@ def date_warnings(days, start, end):
     return out
 
 
+GRID_DEFAULT_COLUMNS = {"name": 1, "code": 3, "period": 4, "days": 5, "instructor": 11}
+GRID_HEADERS = {"name": "name", "code": "code", "period": "time period",
+                "days": "days", "instructor": "instructor"}
+
+
+def column_map(titles):
+    """Grid header texts -> {field: column index}, falling back to the usual layout."""
+    titles = [norm_text(t) for t in titles or []]
+    return {k: (titles.index(v) if v in titles else GRID_DEFAULT_COLUMNS[k])
+            for k, v in GRID_HEADERS.items()}
+
+
+def make_record(cells, cols):
+    """One class from a grid row's cell texts."""
+    get = lambda k: cells[cols[k]] if cols[k] < len(cells) else ""
+    rec = {k: get(k) for k in GRID_HEADERS}
+    rec["text"] = " ".join(cells)
+    rec["key"] = (rec["code"], rec["name"], rec["instructor"])
+    return rec
+
+
 def match_class(entry, classes):
     """Find the listed class for one schedule row, by class name + instructor.
 
-    `classes` is [(name, url, row_text)]. The instructor matches when every word
-    of it appears in the row, so 'Whitted' and 'Yolanda Whitted' both work.
+    `classes` is a list of records (see make_record). The instructor matches when
+    every word of it appears in the class's instructor, so 'Whitted' and
+    'Yolanda Whitted' both work.
     """
     n = norm_text(entry["name"])
-    hits = [c for c in classes if n and n in norm_text(c[2])]
-    exact = [c for c in hits if norm_text(c[0]) == n]
+    hits = [c for c in classes if n and n in norm_text(c["text"])]
+    exact = [c for c in hits if norm_text(c["name"]) == n]
     hits = exact or hits
     words = [w for w in re.split(r"[^a-z']+", norm_text(entry["instructor"])) if len(w) > 1]
-    return [c for c in hits if all(w in norm_text(c[2]) for w in words)]
+    return [c for c in hits if all(w in norm_text(c["instructor"]) for w in words)]
 
 
 def read_schedule(path):
@@ -367,45 +389,101 @@ class Bot:
         if instructor:
             self.step(f"set filter instructor to '{instructor}'", self.set_filter, "Instructor", instructor)
 
-    def page_classes(self, name_filter):
-        """[(name, detail_url, row_text)] for the visible rows on the current page of the list."""
-        out = []
-        for r in self.driver.find_elements(By.XPATH, self.cfg["row_xpath"]):
-            if not r.is_displayed():
-                continue
-            if name_filter and name_filter.lower() not in (r.text or "").lower():
-                continue
-            links = r.find_elements(By.XPATH, self.cfg["row_link_xpath"])
-            if not links:
-                continue
-            lines = (r.text or "").strip().splitlines()
-            out.append((lines[0] if lines else "(blank)", links[0].get_attribute("href"),
-                        " ".join((r.text or "").split())))
-        return out
+    # ----- the classes list (a Kendo grid: scrolls, and has pages) -----
+    def grid_rows(self):
+        return self.driver.find_elements(By.XPATH, self.cfg["grid_row_xpath"])
 
     def first_row_text(self):
-        rows = self.driver.find_elements(By.XPATH, self.cfg["row_xpath"])
+        rows = self.grid_rows()
         return rows[0].text if rows else ""
 
-    def list_classes(self, name_filter):
-        """All matching classes, following the list's pages ("Page 1 of 2")."""
-        out, seen = [], set()
-        next_xp = "//kendo-datapager//button[@title='Go to the next page']"
+    def read_rows(self):
+        """[(record, row_element)] for the rows currently drawn in the grid."""
+        titles = self.driver.execute_script(
+            "return Array.from(document.querySelectorAll('kendo-grid .k-grid-header th'))"
+            ".map(th => (th.innerText || '').trim());")
+        cols = column_map(titles)
+        rows = self.grid_rows()
+        cells = self.driver.execute_script(
+            "return arguments[0].map(tr => Array.from(tr.querySelectorAll('td[role=\"gridcell\"]'))"
+            ".map(td => (td.innerText || '').trim()));", rows)
+        return [(make_record(c, cols), r) for r, c in zip(rows, cells)]
+
+    def scroll_grid(self, to_top=False):
+        """Scroll the grid body down a bit (or to the top). False once it can't go further."""
+        moved = self.driver.execute_script(
+            "const g = document.querySelector('kendo-grid .k-grid-content');"
+            "if (!g) return false;"
+            "if (arguments[0]) { g.scrollTop = 0; return true; }"
+            "const before = g.scrollTop; g.scrollTop = before + g.clientHeight * 0.8;"
+            "return g.scrollTop > before;", to_top)
+        time.sleep(0.4)
+        return bool(moved)
+
+    def walk_page(self, visit):
+        """Call visit(record, row) for every row on this page, scrolling through it.
+        Stops early (returning True) as soon as visit returns True."""
+        self.scroll_grid(True)
+        seen = set()
+        while True:
+            for rec, row in self.read_rows():
+                if rec["key"] in seen:
+                    continue
+                seen.add(rec["key"])
+                if visit(rec, row):
+                    return True
+            if not self.scroll_grid():
+                return False
+
+    def pager_click(self, title):
+        """Click a page button ('Go to the next page', ...). False if it is disabled/missing."""
+        btn = self.driver.find_elements(By.XPATH, f"//kendo-datapager//button[@title={xpath_literal(title)}]")
+        if not btn or "k-state-disabled" in (btn[0].get_attribute("class") or ""):
+            return False
+        before = self.first_row_text()
+        self.safe_click(btn[0], title)
+        try:
+            WebDriverWait(self.driver, 8).until(lambda d: self.first_row_text() != before)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        return True
+
+    def list_classes(self, name_filter=""):
+        """Records for every class in the (filtered) list, across all pages."""
+        out = []
+
+        def add(rec, _row):
+            if not name_filter or name_filter.lower() in rec["text"].lower():
+                out.append(rec)
+            return False
+        self.pager_click("Go to the first page")
         for _ in range(100):
-            for name, url, text in self.page_classes(name_filter):
-                if url not in seen:
-                    seen.add(url)
-                    out.append((name, url, text))
-            nxt = self.driver.find_elements(By.XPATH, next_xp)
-            if not nxt or "k-state-disabled" in (nxt[0].get_attribute("class") or ""):
-                break
-            before = self.first_row_text()
-            self.safe_click(nxt[0], "next page")
-            try:
-                WebDriverWait(self.driver, 8).until(lambda d: self.first_row_text() != before)
-            except Exception:
+            self.walk_page(add)
+            if not self.pager_click("Go to the next page"):
                 break
         return out
+
+    def open_class(self, rec):
+        """Find `rec` in the list (on any page) and open its details page."""
+        menu = xpath_literal(self.cfg["details_menu_text"])
+        opened = []
+
+        def visit(r, row):
+            if r["key"] != rec["key"]:
+                return False
+            self.js_click(row.find_element(By.XPATH, f".//a[normalize-space(.)={menu}]"))
+            opened.append(True)
+            return True
+        self.pager_click("Go to the first page")
+        for _ in range(100):
+            if self.walk_page(visit):
+                break
+            if not self.pager_click("Go to the next page"):
+                break
+        if not opened:
+            raise RuntimeError("could not find the class in the list again")
+        self.wait.until(lambda d: "/classes/detail/" in d.current_url)
 
     # ----- one class -----
     def read_class_days(self):
@@ -480,9 +558,9 @@ class Bot:
             return start, end
         return plan_dates(days, opts["first_day"], opts["last_day"], opts["skip"])
 
-    def copy_class(self, url, opts, start=None, end=None, code=""):
+    def copy_class(self, opts, start=None, end=None, code=""):
+        """Copy the class whose details page is open."""
         c = self.cfg
-        self.driver.get(url)
         days = self.step("read class days", self.read_class_days)
         start, end = self.resolve_dates(days, opts, start, end)
         code = code or opts["code"]
@@ -569,30 +647,37 @@ class Worker(threading.Thread):
         self.log("Note: these files contain whatever is visible on the page. "
                  "Check them before sharing.")
 
-    def filter_step(self, bot, opts):
+    def filter_step(self, bot, opts, quiet=False):
+        """Get to the Classes list with the time period / instructor filters applied."""
         if bot.on_login_page():
             raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
         url = bot.driver.current_url.lower()
         if "/classes" not in url or "/detail/" in url:
-            self.log("Going to the Classes page...")
+            if not quiet:
+                self.log("Going to the Classes page...")
             bot.driver.get(self.cfg["classes_url"])
             time.sleep(2)
             if bot.on_login_page():
                 raise RuntimeError("Not logged in yet. Log into ASAP in the browser first.")
         if opts["filter_period"] or opts["instructor"]:
-            self.log("Filtering: " + ", ".join(
-                x for x in (f"time period '{opts['filter_period']}'" if opts["filter_period"] else "",
-                            f"instructor '{opts['instructor']}'" if opts["instructor"] else "") if x))
+            if not quiet:
+                self.log("Filtering: " + ", ".join(
+                    x for x in (f"time period '{opts['filter_period']}'" if opts["filter_period"] else "",
+                                f"instructor '{opts['instructor']}'" if opts["instructor"] else "") if x))
             bot.apply_filters(opts["filter_period"], opts["instructor"])
-        else:
+        elif not quiet:
             self.log("No filters given; using the list as it is on screen.")
+        try:
+            bot.wait.until(lambda d: bot.grid_rows())
+        except Exception:
+            pass
 
     def scan(self, bot, opts):
         self.filter_step(bot, opts)
         classes = bot.list_classes(opts["name_filter"])
         self.log(f"Found {len(classes)} class(es):")
-        for name, _url, _text in classes:
-            self.log("  - " + name)
+        for c in classes:
+            self.log(f"  - {c['name']}  {c['code']}  {c['instructor']}  {c['days']}")
 
     def rollover(self, bot, opts):
         schedule = opts.get("schedule")
@@ -603,38 +688,40 @@ class Worker(threading.Thread):
             opts["last_day"] = opts["last_day"] or l
             self.log(f"  first day {fmt_date(opts['first_day'])}, last day {fmt_date(opts['last_day'])}")
         self.filter_step(bot, opts)
-        listed = bot.list_classes(opts["name_filter"])
+        listed = bot.list_classes("" if schedule else opts["name_filter"])
         failed = 0
-        jobs = []  # (label, url, start, end, class code)
+        jobs = []  # (label, class record, start, end, class code)
         if schedule:
             self.log(f"Matching {len(schedule)} schedule row(s) against {len(listed)} listed class(es)...")
             for entry in schedule:
                 label = f"{entry['name']} / {entry['instructor'] or 'any instructor'}"
                 hits = match_class(entry, listed)
                 if len(hits) == 1:
-                    jobs.append((label, hits[0][1], entry["start"], entry["end"], entry["code"]))
+                    jobs.append((label, hits[0], entry["start"], entry["end"], entry["code"]))
                 else:
                     failed += 1
                     why = "no class matched" if not hits else f"{len(hits)} classes matched, so it's ambiguous"
                     self.log(f"  FAIL {label}: {why}")
         else:
-            jobs = [(n, u, None, None, "") for n, u, _t in listed]
+            jobs = [(f"{c['name']} {c['code']} / {c['instructor']}", c, None, None, "") for c in listed]
         if opts["limit"]:
             jobs = jobs[:opts["limit"]]
         self.log(f"{len(jobs)} class(es) to roll over.")
         done = 0
-        for i, (label, url, start, end, code) in enumerate(jobs, 1):
+        for i, (label, rec, start, end, code) in enumerate(jobs, 1):
             self.log(f"{i}/{len(jobs)}: {label}")
             try:
+                if i > 1:  # the last class left us on its details page: back to the list
+                    self.filter_step(bot, opts, quiet=True)
+                bot.step("open the class's details page", bot.open_class, rec)
                 if opts["dry_run"]:
-                    bot.driver.get(url)
                     days = bot.step("read class days", bot.read_class_days)
                     s, e = bot.resolve_dates(days, opts, start, end)
                     keep = f"class code {code or opts['code']}" if (code or opts["code"]) else "keeps its class code"
                     self.log(f"  [dry run] days {' '.join(d for d in DAY_ORDER if d in days)}"
                              f" -> would copy with start {fmt_date(s)}, end {fmt_date(e)}, {keep}")
                 else:
-                    bot.copy_class(url, opts, start, end, code)
+                    bot.copy_class(opts, start, end, code)
                     self.log("  copied")
                 done += 1
             except Exception as ex:
