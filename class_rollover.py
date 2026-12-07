@@ -613,6 +613,31 @@ class Bot:
         except Exception:
             raise RuntimeError("the Copy class popup did not close (ASAP may have shown an error)")
         time.sleep(1)
+        self.verify_copy(opts, days, start, end)
+
+    def verify_copy(self, opts, days, start, end):
+        """After copying, ASAP shows the new class. Check its days and dates."""
+        try:
+            period = opts["new_period"]
+            if period:
+                t = xpath_literal(period)
+                WebDriverWait(self.driver, 10).until(EC.presence_of_element_located(
+                    (By.XPATH, f"//span[contains(@class,'span-info')][contains(normalize-space(.), {t})]")))
+            got = self.read_class_days()
+            span = self.driver.execute_script(
+                "var e=[...document.querySelectorAll('span.span-info')].find(s=>/\\d+\\/\\d+\\/\\d+\\s*-/.test(s.innerText));"
+                "return e ? e.innerText : '';")
+        except Exception:
+            self.log("  (could not read the new class to double-check it; please look at it in ASAP)")
+            return
+        want_days = " ".join(d for d in DAY_ORDER if d in days)
+        got_days = " ".join(d for d in DAY_ORDER if d in got)
+        if set(got) != set(days):
+            self.log(f"  WARNING: the new class has days '{got_days}' but should have '{want_days}'. "
+                     "ASAP added or dropped a day when it saved. Fix it in ASAP.")
+        want = f"{fmt_date(start)} - {fmt_date(end)}"
+        if span and re.sub(r"\s+", "", span) != re.sub(r"\s+", "", want):
+            self.log(f"  WARNING: the new class dates read '{span.strip()}' but should be '{want}'.")
 
 
 class Worker(threading.Thread):
