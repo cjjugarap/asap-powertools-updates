@@ -189,6 +189,18 @@ COMPARE_FIELDS = [("code", "class code"), ("days", "days"), ("start_time", "star
                   ("status", "status"), ("open", "open seats")]
 
 
+def _students_note(x, y):
+    """Open seats -> a plain 'students: 7 -> 2' line (capacity minus open seats)."""
+    def num(v):
+        m = re.search(r"\d+", v or "")
+        return int(m.group()) if m else None
+    cx, ox, cy, oy = num(x["capacity"]), num(x["open"]), num(y["capacity"]), num(y["open"])
+    if None in (cx, ox, cy, oy):
+        return f"open seats: '{x['open']}' -> '{y['open']}'"
+    sx, sy = cx - ox, cy - oy
+    return f"students enrolled: {sx} -> {sy} ({'+' if sy >= sx else '-'}{abs(sy - sx)})"
+
+
 def compare_classes(src, dst):
     """Compare two class lists (from / into). Returns (only_in_src, only_in_dst, differences).
 
@@ -218,7 +230,9 @@ def compare_classes(src, dst):
                         same = set(parse_days(x[f])) == set(parse_days(y[f]))
                     else:
                         same = norm_text(x[f]) == norm_text(y[f])
-                    if not same:
+                    if not same and f == "open":
+                        notes.append(_students_note(x, y))
+                    elif not same:
                         notes.append(f"{label}: '{x[f]}' -> '{y[f]}'")
                 if notes:
                     diffs.append((x, y, notes))
