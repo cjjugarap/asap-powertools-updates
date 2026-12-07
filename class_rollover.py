@@ -592,8 +592,16 @@ class Bot:
         # Open "Copy this class". The menu item can be hidden until the ellipsis
         # is clicked, so click it directly with JavaScript.
         t = xpath_literal(c["copy_menu_text"])
-        item = self.step("find 'Copy this class'", self.wait.until, EC.presence_of_element_located(
-            (By.XPATH, f"//a[normalize-space(.)={t}]")))
+        try:
+            item = WebDriverWait(self.driver, 15).until(EC.presence_of_element_located(
+                (By.XPATH, f"//a[normalize-space(.)={t}]")))
+        except Exception:
+            seen = self.driver.execute_script(
+                "return [...document.querySelectorAll('class-detail-header li a, .options li a')]"
+                ".map(a=>(a.textContent||'').trim()).filter(x=>x);")
+            self.log(f"  page: {self.driver.current_url}")
+            self.log("  menu items on this page: " + (", ".join(seen) if seen else "(none found)"))
+            raise RuntimeError("could not find 'Copy this class' on the class page")
         self.js_click(item)
         dlg = self.step("open the Copy class popup", self.dialog)
         if opts["new_period"]:
