@@ -651,6 +651,14 @@ class Bot:
                 self.js_click(cancel[0])
             raise RuntimeError("could not set day toggles for " + ", ".join(bad))
         self.js_click(d.find_element(By.XPATH, "//class-schedule-edit//a[contains(@class,'save')]"))
+        # ASAP asks which classes to apply the change to; choose past and future
+        dlg = WebDriverWait(d, 10).until(EC.presence_of_element_located(
+            (By.XPATH, "//kendo-dialog[.//input[@id='future1']]")))
+        time.sleep(0.5)
+        self.js_click(dlg.find_element(By.ID, "future1"))
+        time.sleep(0.3)
+        self.js_click(dlg.find_element(
+            By.XPATH, ".//kendo-dialog-actions//button[normalize-space(.)='Update schedule']"))
         # wait for the edit form to go away and the read-only view to return
         WebDriverWait(d, 15).until(lambda x: not x.find_elements(By.XPATH, "//class-schedule-edit"))
         time.sleep(1)
