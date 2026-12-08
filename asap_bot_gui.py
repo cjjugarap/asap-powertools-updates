@@ -17,6 +17,7 @@ Your choices are remembered in asap_bot_gui_settings.json next to this file.
 
 import importlib.util
 import json
+import re
 import os
 import queue
 import subprocess
@@ -86,6 +87,23 @@ def parse_int(text, what, minimum=1, blank=None):
     if n < minimum:
         raise ValueError(f"{what} must be at least {minimum}")
     return n
+
+
+def parse_student_ids(text):
+    """Student IDs from a pasted list (lines, commas, spaces, or StudentDetail URLs).
+    Returns (ids in order without repeats, pieces that were not numbers)."""
+    ids, bad, seen = [], [], set()
+    for tok in re.split(r"[\s,;]+", text or ""):
+        if not tok:
+            continue
+        m = re.search(r"[?&]id=(\d+)", tok, re.I)
+        sid = m.group(1) if m else (tok if tok.isdigit() else None)
+        if sid is None:
+            bad.append(tok)
+        elif sid not in seen:
+            seen.add(sid)
+            ids.append(sid)
+    return ids, bad
 
 
 def parse_times(text):
@@ -190,6 +208,8 @@ class Worker(threading.Thread):
                     self.open_browser(cmd[1])
                 elif cmd[0] == "run":
                     self.run_job(cmd[1])
+                elif cmd[0] == "fix":
+                    self.fix_students(cmd[1])
             except StopRun:
                 self.log("Stopped.")
             except Exception as e:
@@ -252,6 +272,63 @@ class Worker(threading.Thread):
             time.sleep(1)
             mod.ensure_time_period_all_time_periods(timeout=25, on_enrollments_page=False)
         self.ready = True
+
+    def fix_students(self, s):
+        """Visit each listed student directly and enter/verify their goals on every enrollment."""
+        if self.mod is None or self.mod.driver is None:
+            raise RuntimeError("Click '1. Open browser' first.")
+        mod = self.mod
+        apply_settings(mod, s)
+        self.login_and_prepare()
+        ids = s["fix_ids"]
+        stats = {"processed": 0, "verified": 0, "failed_cards": 0, "new_unique_students_visited": 0,
+                 "skipped_students_missing_goals": 0, "skipped_cards_course_filter": 0,
+                 "skipped_repeat_student": 0}
+        old_verify = mod.VERIFY_PROCESSED
+        mod.VERIFY_PROCESSED = True  # re-check even enrollments logged as done before
+        rows = mod.load_processed_rows()
+        keys = set(rows.keys())
+        done, problems = 0, []
+        self.log(f"Fixing goals for {len(ids)} student(s).")
+        try:
+            for n, sid in enumerate(ids, 1):
+                self.check_stop()
+                self.status(f"Fix list: student {n}/{len(ids)} ({sid})  |  changed {stats['processed']}  "
+                            f"already right {stats['verified']}  errors {stats['failed_cards']}")
+                self.log(f"\n===== Fix list {n}/{len(ids)}: student {sid} =====")
+                before = stats["failed_cards"]
+                try:
+                    mod.driver.get(f"https://app.asapconnected.com/StudentDetail.aspx?id={sid}")
+                    mod.wait.until(mod.EC.presence_of_element_located((mod.By.TAG_NAME, "body")))
+                    mod._wait_student_grid_present(timeout=25)
+                    shown, g1, g2, _p, _s = mod._read_student_id_and_goals_from_student_detail(course_name="")
+                    if shown and shown != sid:
+                        self.log(f"Note: the page says ASAP Student ID {shown}, but you listed {sid}.")
+                    if not g1 or not g2:
+                        stats["skipped_students_missing_goals"] += 1
+                        problems.append(f"{sid}: no goals could be worked out (set them on the student, or add a default goal)")
+                        continue
+                    mod.process_student_current_then_historical(
+                        student_id=shown or sid, goal1=g1, goal2=g2, processed_keys=keys, rows_by_key=rows,
+                        enrollments_list_page="", card_details={"course_name_card": "(fix list)",
+                                                                "course_code_card": "", "enrollment_date_card": ""},
+                        card_index="", stats=stats)
+                    if stats["failed_cards"] > before:
+                        problems.append(f"{sid}: some enrollments failed (see the log)")
+                    else:
+                        done += 1
+                except StopRun:
+                    raise
+                except Exception as e:
+                    stats["failed_cards"] += 1
+                    mod.log_exception(f"Fix list student {sid}", e)
+                    problems.append(f"{sid}: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+        finally:
+            mod.VERIFY_PROCESSED = old_verify
+        self.log(f"\nFix list finished: {done} of {len(ids)} student(s) went through cleanly. "
+                 f"Changed {stats['processed']}, already right {stats['verified']}, errors {stats['failed_cards']}.")
+        for line in problems:
+            self.log(f"  needs a look: {line}")
 
     def run_job(self, s):
         if self.mod is None or self.mod.driver is None:
@@ -345,11 +422,13 @@ class App(tk.Tk):
         self.build_courses_tab()
         self.build_goals_tab()
         self.build_schedule_tab()
+        self.build_fix_tab()
 
         bar = ttk.Frame(self, padding=(8, 0))
         bar.pack(fill="x")
         ttk.Button(bar, text="1. Open browser", command=self.open_browser).pack(side="left")
         ttk.Button(bar, text="2. Start", command=self.start).pack(side="left", padx=6)
+        ttk.Button(bar, text="3. Fix listed students", command=self.fix_list).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Stop", command=self.do_stop).pack(side="left")
         ttk.Button(bar, text="Open log file", command=lambda: self.open_file("log")).pack(side="left", padx=(18, 4))
         ttk.Button(bar, text="Open processed.csv", command=lambda: self.open_file("processed")).pack(side="left")
@@ -416,6 +495,19 @@ class App(tk.Tk):
         self.check(f, 6, "none_fallback_on", "When ASAP shows 'N - None' as the secondary goal, use:", False)
         self.entry(f, 7, "none_fallback_goal", "   that secondary goal:", 24)
 
+    def build_fix_tab(self):
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="Fix list")
+        ttk.Label(f, text="Student IDs to fix (one per line, or separated by commas/spaces).\n"
+                          "You can also paste StudentDetail links.", justify="left").grid(row=0, column=0, sticky="w")
+        txt = tk.Text(f, height=10, width=40, wrap="word")
+        txt.grid(row=1, column=0, sticky="we", pady=6)
+        txt.insert("1.0", self.saved.get("fix_ids", ""))
+        self.t["fix_ids"] = txt
+        ttk.Label(f, text="Then click '3. Fix listed students'. Each student's own page is opened directly, so the\n"
+                          "enrollment pages are skipped. Goals come from the student's page, like a normal run.",
+                  foreground="#666", justify="left").grid(row=2, column=0, sticky="w")
+
     def build_schedule_tab(self):
         f = ttk.Frame(self.nb, padding=10)
         self.nb.add(f, text="Schedule")
@@ -459,7 +551,9 @@ class App(tk.Tk):
                 parse_times(g(k))
         if g("none_fallback_on") and not g("none_fallback_goal"):
             raise ValueError("Fill in the secondary goal to use when ASAP shows 'N - None'")
+        fix_ids, fix_bad = parse_student_ids(tx("fix_ids"))
         return {
+            "fix_ids": fix_ids, "fix_bad": fix_bad,
             "start_page": start, "end_page": end,
             "time_period": g("time_period") or "All Time Periods",
             "keep_open": g("keep_open"), "remember_login": g("remember_login"),
@@ -570,6 +664,24 @@ class App(tk.Tk):
 
     def open_browser(self):
         self.send("open")
+
+    def fix_list(self):
+        try:
+            s = self.collect()
+        except ValueError as e:
+            messagebox.showinfo("Check the settings", str(e))
+            return
+        if not s["fix_ids"]:
+            messagebox.showinfo("Fix list", "Put at least one student ID on the 'Fix list' tab first.")
+            return
+        if s["fix_bad"] and not messagebox.askokcancel(
+                "Fix list", "These are not student IDs and will be ignored:\n\n" + ", ".join(s["fix_bad"][:10])
+                + "\n\nContinue with the other " + str(len(s["fix_ids"])) + "?"):
+            return
+        if not self.ensure_worker():
+            return
+        self.save()
+        self.cmds.put(("fix", s))
 
     def start(self):
         self.send("run")
