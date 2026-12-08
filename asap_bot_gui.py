@@ -198,6 +198,63 @@ class Worker(threading.Thread):
             return orig_card(*a, **k)
         mod.process_one_card = process_one_card
 
+        # Student page: make sure the status filter says "All Enrollments" (ASAP often
+        # shows "All Active Statuses"), before each pass and again after the
+        # "Show Historical Enrollments" box is toggled.
+        orig_student = mod.process_student_current_then_historical
+
+        def process_student(*a, **k):
+            self.ensure_all_enrollments()
+            return orig_student(*a, **k)
+        mod.process_student_current_then_historical = process_student
+
+        orig_hist = mod._try_set_historical_checkbox
+
+        def try_set_historical(enabled):
+            r = orig_hist(enabled)
+            self.ensure_all_enrollments()
+            return r
+        mod._try_set_historical_checkbox = try_set_historical
+
+    def ensure_all_enrollments(self, want="All Enrollments"):
+        mod = self.mod
+        By, driver = mod.By, mod.driver
+        try:
+            box = driver.find_elements(By.XPATH, "//span[@aria-owns='ddStatus_listbox']")
+            if not box:
+                return
+            box = box[0]
+            shown = (box.find_element(By.CSS_SELECTOR, "span.k-input").text or "").strip()
+            if shown == want:
+                return
+            self.log(f"Status filter says '{shown}'; changing it to '{want}'...")
+            for _ in range(3):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", box)
+                driver.execute_script("arguments[0].click();", box)
+                end = time.time() + 5
+                item = None
+                while time.time() < end and item is None:
+                    for li in driver.find_elements(By.CSS_SELECTOR, "#ddStatus_listbox li"):
+                        if (li.get_attribute("textContent") or "").strip() == want:
+                            item = li
+                            break
+                    time.sleep(0.2)
+                if item is not None:
+                    driver.execute_script("arguments[0].click();", item)
+                    t0 = time.time()
+                    while time.time() - t0 < 8:
+                        now = (box.find_element(By.CSS_SELECTOR, "span.k-input").text or "").strip()
+                        if now == want:
+                            mod._wait_student_grid_settled(timeout=25, grace_after_mask_gone=2.0)
+                            self.log(f"Status filter is now '{want}'.")
+                            return
+                        time.sleep(0.2)
+            self.log(f"WARNING: could not set the status filter to '{want}'.")
+        except StopRun:
+            raise
+        except Exception as e:
+            self.log(f"WARNING: status filter step failed ({type(e).__name__}); carrying on.")
+
     def run(self):
         while True:
             cmd = self.cmds.get()
