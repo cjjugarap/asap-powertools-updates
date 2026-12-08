@@ -186,26 +186,27 @@ def make_record(cells, cols):
 
 COMPARE_FIELDS = [("code", "class code"), ("days", "days"), ("start_time", "start time"),
                   ("end_time", "end time"), ("location", "location"), ("capacity", "capacity"),
-                  ("status", "status"), ("open", "open seats")]
+                  ("status", "status")]
 
 
-def _students_note(x, y):
-    """Open seats -> a plain 'students: 7 -> 2' line (capacity minus open seats)."""
+def student_counts(x, y):
+    """(students in x, students in y) = capacity minus open seats, or None if unreadable."""
     def num(v):
         m = re.search(r"\d+", v or "")
         return int(m.group()) if m else None
     cx, ox, cy, oy = num(x["capacity"]), num(x["open"]), num(y["capacity"]), num(y["open"])
     if None in (cx, ox, cy, oy):
-        return f"open seats: '{x['open']}' -> '{y['open']}'"
-    sx, sy = cx - ox, cy - oy
-    return f"students enrolled: {sx} -> {sy} ({'+' if sy >= sx else '-'}{abs(sy - sx)})"
+        return None
+    return cx - ox, cy - oy
 
 
 def compare_classes(src, dst):
-    """Compare two class lists (from / into). Returns (only_in_src, only_in_dst, differences).
+    """Compare two class lists (from / into).
 
-    Classes are matched by name + instructor. `differences` is a list of
-    (record_from, record_into, [text, ...]) for matched classes whose details differ.
+    Returns (only_in_src, only_in_dst, differences, students). Classes are matched by
+    name + instructor. `differences` is a list of (record_from, record_into, [(label, from_value, into_value), ...])
+    for matched classes whose details differ; `students` is a list of
+    (record_from, record_into, students_from, students_into) where the counts differ.
     """
     def keyed(recs):
         d = {}
@@ -213,7 +214,7 @@ def compare_classes(src, dst):
             d.setdefault((norm_text(r["name"]), norm_text(r["instructor"])), []).append(r)
         return d
     a, b = keyed(src), keyed(dst)
-    only_src, only_dst, diffs = [], [], []
+    only_src, only_dst, diffs, students = [], [], [], []
     for k in sorted(set(a) | set(b)):
         xs = sorted(a.get(k, []), key=lambda r: r["code"])
         ys = sorted(b.get(k, []), key=lambda r: r["code"])
@@ -230,13 +231,14 @@ def compare_classes(src, dst):
                         same = set(parse_days(x[f])) == set(parse_days(y[f]))
                     else:
                         same = norm_text(x[f]) == norm_text(y[f])
-                    if not same and f == "open":
-                        notes.append(_students_note(x, y))
-                    elif not same:
-                        notes.append(f"{label}: '{x[f]}' -> '{y[f]}'")
+                    if not same:
+                        notes.append((label, x[f], y[f]))
                 if notes:
                     diffs.append((x, y, notes))
-    return only_src, only_dst, diffs
+                counts = student_counts(x, y)
+                if counts and counts[0] != counts[1]:
+                    students.append((x, y, counts[0], counts[1]))
+    return only_src, only_dst, diffs, students
 
 
 def match_class(entry, classes):
@@ -998,19 +1000,33 @@ class Worker(threading.Thread):
         src, dst = lists
         self.log(f"{len(src)} class(es) in '{opts['filter_period']}', "
                  f"{len(dst)} in '{opts['new_period']}'.")
-        only_src, only_dst, diffs = compare_classes(src, dst)
-        fmt = lambda c: f"{c['name']}  {c['code']}  {c['instructor']}  {c['days']}"
-        self.log(f"Only in '{opts['filter_period']}' ({len(only_src)}):" + ("" if only_src else " none"))
+        only_src, only_dst, diffs, students = compare_classes(src, dst)
+        a, b = opts["filter_period"], opts["new_period"]
+        fmt = lambda c: f"{c['name']}, {c['instructor']}  ({c['code']})"
+        plural = lambda n: f"{n} student" + ("" if n == 1 else "s")
+        self.log("")
+        self.log(f"Classes only in {a} ({len(only_src)}):" + ("" if only_src else " none"))
         for c in only_src:
-            self.log("  - " + fmt(c))
-        self.log(f"Only in '{opts['new_period']}' ({len(only_dst)}):" + ("" if only_dst else " none"))
+            self.log("  " + fmt(c))
+        self.log(f"Classes only in {b} ({len(only_dst)}):" + ("" if only_dst else " none"))
         for c in only_dst:
-            self.log("  - " + fmt(c))
-        self.log(f"In both, but different ({len(diffs)}):" + ("" if diffs else " none"))
+            self.log("  " + fmt(c))
+        self.log(f"Classes in both, but with different details ({len(diffs)}):" + ("" if diffs else " none"))
         for x, _y, notes in diffs:
-            self.log(f"  - {x['name']} / {x['instructor']}")
-            for n in notes:
-                self.log("      " + n)
+            self.log(f"  {x['name']}, {x['instructor']}")
+            for label, xv, yv in notes:
+                self.log(f"      {label}: {a}: {xv or '(blank)'}   |   {b}: {yv or '(blank)'}")
+        fewer = sorted([t for t in students if t[3] < t[2]], key=lambda t: t[2] - t[3], reverse=True)
+        more = sorted([t for t in students if t[3] > t[2]], key=lambda t: t[3] - t[2], reverse=True)
+        for title, rows, word in ((f"Fewer students than in {a}", fewer, "fewer"),
+                                  (f"More students than in {a}", more, "more")):
+            self.log(f"{title} ({len(rows)} class(es)):" + ("" if rows else " none"))
+            if rows and word == "fewer":
+                self.log("  (Students = capacity minus open seats. These classes did not get all of "
+                         f"their students from {a}.)")
+            for x, _y, sx, sy in rows:
+                self.log(f"  {x['name']}, {x['instructor']}")
+                self.log(f"      {a}: {plural(sx)}   |   {b}: {plural(sy)}   ({abs(sx - sy)} {word})")
         self.log("Compare done.")
 
     def rollover(self, bot, opts):
