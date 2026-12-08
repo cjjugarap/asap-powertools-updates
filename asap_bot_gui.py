@@ -466,9 +466,9 @@ class App(tk.Tk):
     def build_run_tab(self):
         f = ttk.Frame(self.nb, padding=10)
         self.nb.add(f, text="Pages")
-        self.entry(f, 0, "start_page", "Start on enrollments page:", 6, "1 = the newest enrollments")
-        self.entry(f, 1, "end_page", "Stop after page:", 6, "blank = keep going until the last page")
-        self.entry(f, 2, "time_period", "Time period to show:", 24, "as written in ASAP's Time Period list")
+        self.entry(f, 0, "start_page", "Start on enrollments page:", 6, "e.g. 1  (1 = the newest enrollments)")
+        self.entry(f, 1, "end_page", "Stop after page:", 6, "e.g. 20  (blank = keep going until the last page)")
+        self.entry(f, 2, "time_period", "Time period to show:", 24, "e.g. All Time Periods, or Spring Semester 2027 (as written in ASAP's list)")
         self.check(f, 3, "keep_open", "Leave the browser open when finished", True)
         self.check(f, 4, "remember_login", "Remember my login (uses its own Chrome profile folder)", False)
 
@@ -478,9 +478,12 @@ class App(tk.Tk):
         ttk.Label(f, text="If either of the first two boxes has anything in it, ONLY those courses are processed "
                           "and the skip list is ignored.", foreground="#666", wraplength=640).grid(
             row=0, column=0, columnspan=3, sticky="w")
-        self.box(f, 1, "only_courses", "Only these courses\n(exact names, one per line):", 4)
-        self.box(f, 3, "only_keywords", "Only courses containing\nthese words (one per line):", 3)
-        self.box(f, 5, "skip_words", "Skip courses containing\nthese words (one per line):", 3)
+        self.box(f, 1, "only_courses", "Only these courses\n(exact names, one per line):", 4,
+                 "e.g.  ESL Beginning Literacy A    (one full course name per line)")
+        self.box(f, 3, "only_keywords", "Only courses containing\nthese words (one per line):", 3,
+                 "e.g.  Citizenship    (matches any course with that word in its name)")
+        self.box(f, 5, "skip_words", "Skip courses containing\nthese words (one per line):", 3,
+                 "e.g.  Orientation    (leave blank to skip nothing)")
         self.check(f, 7, "case_sensitive", "Skip list is case-sensitive", True)
 
     def build_goals_tab(self):
@@ -489,17 +492,19 @@ class App(tk.Tk):
         ttk.Label(f, text="Used when a student's goals are blank or not recognized. One line each, like:  "
                           "ESL = Improve English skills | Personal goal", foreground="#666",
                   wraplength=640).grid(row=0, column=0, columnspan=3, sticky="w")
-        self.box(f, 1, "keyword_goals", "Course CONTAINS the word:", 5)
-        self.box(f, 3, "exact_goals", "Course name is EXACTLY:", 3)
-        self.entry(f, 5, "global_goals", "Anything else:", 36, "Primary | Secondary   (blank = skip these students)")
+        self.box(f, 1, "keyword_goals", "Course CONTAINS the word:", 5,
+                 "e.g.  ESL = Improve English skills | Personal goal")
+        self.box(f, 3, "exact_goals", "Course name is EXACTLY:", 3,
+                 "e.g.  GED Math = Earn a GED | Get a better job")
+        self.entry(f, 5, "global_goals", "Anything else:", 36, "e.g. Improve English skills | Personal goal   (blank = skip these students)")
         self.check(f, 6, "none_fallback_on", "When ASAP shows 'N - None' as the secondary goal, use:", False)
-        self.entry(f, 7, "none_fallback_goal", "   that secondary goal:", 24)
+        self.entry(f, 7, "none_fallback_goal", "   that secondary goal:", 24, "e.g. Personal goal")
 
     def build_fix_tab(self):
         f = ttk.Frame(self.nb, padding=10)
         self.nb.add(f, text="Fix list")
         ttk.Label(f, text="Student IDs to fix (one per line, or separated by commas/spaces).\n"
-                          "You can also paste StudentDetail links.", justify="left").grid(row=0, column=0, sticky="w")
+                          "Example:\n14654106\n14654107\n14654110\n(or paste StudentDetail links).", justify="left").grid(row=0, column=0, sticky="w")
         txt = tk.Text(f, height=10, width=40, wrap="word")
         txt.grid(row=1, column=0, sticky="we", pady=6)
         txt.insert("1.0", self.saved.get("fix_ids", ""))
@@ -517,11 +522,11 @@ class App(tk.Tk):
                                          ("times", "Run at set times each day"))):
             ttk.Radiobutton(f, text=text, value=val, variable=self.v["mode"]).grid(
                 row=i, column=0, columnspan=3, sticky="w")
-        self.entry(f, 3, "interval_minutes", "   Every (minutes):", 6)
-        self.entry(f, 4, "window_start", "   Don't start before:", 8, "HH:MM, 24-hour; blank = any time")
-        self.entry(f, 5, "window_end", "   Don't start after:", 8, "HH:MM, 24-hour; blank = any time")
-        self.entry(f, 6, "times", "   At these times:", 24, "HH:MM, separated by commas, e.g. 08:00, 13:00")
-        self.entry(f, 7, "max_runs", "Most runs per day:", 6, "blank = no limit")
+        self.entry(f, 3, "interval_minutes", "   Every (minutes):", 6, "e.g. 60")
+        self.entry(f, 4, "window_start", "   Don't start before:", 8, "e.g. 06:00  (24-hour; blank = any time)")
+        self.entry(f, 5, "window_end", "   Don't start after:", 8, "e.g. 23:59  (24-hour; blank = any time)")
+        self.entry(f, 6, "times", "   At these times:", 24, "e.g. 08:00, 13:00, 23:00  (24-hour, separated by commas)")
+        self.entry(f, 7, "max_runs", "Most runs per day:", 6, "e.g. 3  (blank = no limit)")
 
     # --- settings in/out
     def load_saved(self):
