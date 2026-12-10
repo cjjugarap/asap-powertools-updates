@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "report_scout_output")
 PAGES = os.path.join(OUT, "pages")
 PROFILE_DIR = os.path.join(HERE, "chrome_profile_reports")
-MAX_REPORTS = 300  # safety limit
+MAX_REPORTS = 400  # safety limit
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +251,28 @@ def main():
             if u and u.lower() not in seen:
                 seen.add(u.lower())
                 targets.append(((a.text or "").strip() or u, u))
+        # the full catalog of extra queries (QuerySubscribe.aspx). Only the "Click to Preview"
+        # links are used; the "Order This Report" buttons are never touched.
+        try:
+            driver.get(urljoin(BASE, "QuerySubscribe.aspx"))
+            time.sleep(3)
+            with open(os.path.join(PAGES, "QuerySubscribe.html"), "w", encoding="utf-8") as fh:
+                fh.write(driver.page_source)
+            added = 0
+            for a in driver.find_elements("css selector", "a[href*='action=preview']"):
+                u = urljoin(BASE, a.get_attribute("href") or "")
+                if not u or u.lower() in seen:
+                    continue
+                try:
+                    title = a.find_element("xpath", "./ancestor::table[1]//b").text.strip()
+                except Exception:
+                    title = ""
+                seen.add(u.lower())
+                targets.append((f"[catalog] {title or u}", u))
+                added += 1
+            print(f"Catalog page: added {added} extra queries.")
+        except Exception as e:
+            print(f"Could not read the catalog page: {e}")
         targets = targets[:MAX_REPORTS]
         print(f"Found {len(targets)} reports to look at.")
 
