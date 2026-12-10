@@ -144,7 +144,7 @@ def read_page(html):
 
 def popup_url(onclick):
     """myPopUp( 'https://...') -> the address."""
-    m = re.search(r"myPopUp\(\s*['\"]([^'\"]+)['\"]", onclick or "")
+    m = re.search(r"(?:myPopUp|window\.open)\(\s*['\"]([^'\"]+)['\"]", onclick or "")
     return m.group(1) if m else ""
 
 
