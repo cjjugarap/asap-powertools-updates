@@ -4,3 +4,5 @@ page_snapshot_*
 asap_bot_gui_settings.json
 chrome_profile_bot/
 asap_bot_log.txt
+chrome_profile_reports/
+report_scout_output/
