@@ -1,0 +1,61 @@
+row_kind,type,section,teacher,course_name,start_date,end_date,days,start_time,end_time,room,cost,days_as_printed,time_as_printed,time_inferred,notes
+class,CTE,Career Technical Education,Tenorio,Drone flying Preparation (Tues/Thurs & Sat),2/23/2027,6/10/2027,Tu Th,18:00,20:00,D11,,T/TH,6:00-8:00,yes,Tues/Thurs part; $20 book required
+class,CTE,Career Technical Education,Tenorio,Drone flying Preparation (Tues/Thurs & Sat),3/6/2027,6/5/2027,Sa,09:00,12:00,D11,,Sat,9:00-12:00,yes,Saturday part; $20 book required
+class,CTE,Career Technical Education,Semien,Medical Office Pathway Session B,1/16/2027,6/12/2027,Sa,08:00,12:00,D6,75,Sat,8:00-12:00,yes,bullet mark printed next to start date
+placeholder,CTE,Career Technical Education,Semien (NAC#7257),Classes coming soon,TBD,TBD,TBD,,,D6,TBD,TBD,TBD,,
+placeholder,CTE,Career Technical Education,Ed2go,www.ed2go.com/haywarded,,,,,,online,varies,,,,
+class,CI,Community Interest,Whitted,Digital Literacy,1/4/2027,2/18/2027,Mo Tu We Th,09:00,10:30,D11,30,M-Th,9:00-10:30,yes,
+class,CI,Community Interest,DSAL,Boxing Academy- Youth (ages 8-13),,,Mo Tu We Th,16:00,17:00,S6,,M-Th,4:00-5:00,yes,
+class,CI,Community Interest,DSAL,Boxing Academy- Youth (ages 14-25)- Evening,,,Mo Tu We Th Fr,17:30,18:30,S6,,M-F,5:30-6:30,yes,
+class,CI,Community Interest,DSAL,Boxing Academy Adult (Ages 18+): Evening,,,Mo Tu We Th Fr,19:00,20:00,S6,,M-F,7:00-8:00p,,
+class,CI,Community Interest,DSAL,Boxing Self Defense,,,Tu Th,13:30,15:00,S6,,T/Th,1:30-3:00,yes,
+class,CI,Community Interest,DSAL,Futsal Courts (Open Hours: Ages 9+)- Evening,,,Mo Tu We,19:00,21:00,court,,M-W,7:00-9:00,yes,
+class,CI,Community Interest,DSAL,Futsal Courts (Open Hours: Ages 9+),,,Th Fr,16:30,21:00,court,,Th/F,4:30-9:00,yes,
+class,CI,Community Interest,DSAL,Futsal Courts (Open Hours: Ages 9+),,,Sa,12:00,14:00,Court,,Sat,12:00-2:00,yes,
+class,CI,Community Interest,DSAL,Muevete(Zumba),,,Mo Tu We Th,08:30,09:30,G3,,M-Th,8:30-9:30,yes,
+class,CI,Community Interest,DSAL,Muevete(Zumba),,,Mo Tu We Th,09:30,10:30,G3,,M-Th,9:30-10:30,yes,
+class,CI,Community Interest,DSAL,Muevete(Zumba),,,Tu We Th,18:00,19:00,G3,,T-Th,6:00-7:00p,,days printed 'T-Th' (read as Tue-Thu); please confirm
+class,ESL,English as a Second Language,McLaughlin,Beginning Literacy,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B15,,M-Th,8:30-12:45,yes,
+class,ESL,English as a Second Language,Huber,Beginning Low,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B11,,M-Th,8:30-12:45,yes,
+class,ESL,English as a Second Language,Machuca Grebe,Beginning High,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,TBD,,M-Th,8:30-12:45,yes,room TBD
+class,ESL,English as a Second Language,Chang,Beginning High,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B7,,M-Th,8:30-12:45,yes,
+class,ESL,English as a Second Language,Wray,Beginning High,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B3,,M-Th,8:30-12:45,yes,
+class,ESL,English as a Second Language,Kovacs,Intermediate Low,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B2,,M-Th,8:30-12:45,yes,
+class,ESL,English as a Second Language,Mahajan,Intermediate High/Advance,1/4/2027,6/10/2027,Mo Tu We Th,08:30,12:45,B5,,M-Th,8:30-12:45,yes,
+class,ESL/IET,English as a Second Language,Semien,IET Support ESL/CTE,1/4/2027,6/10/2027,Sa,12:00,13:00,D6,,Sat,12:00-1:00,yes,
+class,ESL,English as a Second Language,Ortiz,Literacy (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B6,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,McLaughlin,Beginning Low (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B15,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,Heavin,Beginning Low (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B11,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,Rothling,Beginning High (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B5,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,Machuca Grebe,Beginning High (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B3,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,Melville,Intermediate Low (Evening),1/4/2027,6/10/2027,Mo Tu We Th,18:45,21:30,B7,,M-Th,6:45-9:30,yes,
+class,ESL,English as a Second Language,Kimball,Citizenship,1/9/2027,6/12/2027,Sa,08:00,12:45,B5,,Sat,8:00-12:45,yes,
+placeholder,PE,Parent Ed,Bonilla,Parent Ed-Check back for class offerings,,,,,,Zoom,,,,,
+placeholder,PE,Parent Ed,Bonilla,Parent Ed-Check back for class offerings,,,,,,Zoom,,,,,
+placeholder,PE,Parent Ed,Bonilla,Parent Ed-Check back for class offerings,,,,,,Zoom,,,,,
+class,GED/HS,GED/HSD Orientations,Smith,Advising/Assessment (Day),1/5/2027,1/5/2027,Tu,09:00,12:00,D12,,Tues,9:00-12:00,yes,
+class,GED/HS,GED/HSD Orientations,Smith,Advising/Assessment (Evening),1/6/2027,1/6/2027,We,17:00,19:00,D12,,Wed,5:00-7:00,yes,
+class,GED/HS,GED/HSD Orientations,Smith,Advising/Assessment (Evening),1/7/2027,1/7/2027,We,17:00,19:00,D12,,Wed,5:00-7:00,yes,CHECK: 7-Jan-2027 is a Thursday but the schedule says Wed
+class,ABE,ABE Learning,Rosales,Basic Skills: All subjects,1/4/2027,2/18/2027,Mo Tu We Th,11:45,13:45,D10,,M-Th,11:45a-1:45p,,
+class,ABE,ABE Learning,Farrell,GED All Subjects: English (Evening),1/4/2027,2/18/2027,Mo Tu We Th,18:00,21:00,D10,,M-Th,6:00-9:00 p,,
+class,GED,GED,Whitted,GED (English),1/4/2027,2/18/2027,Mo Tu We Th,11:30,14:00,D8,,M-Th,11:30a-2:00,,
+class,GED,GED,Rosales,GED (English) Science,1/4/2027,2/18/2027,Mo Tu We Th,09:00,11:30,D10,,M-Th,9:00-11:30,yes,bullet mark printed after the name
+class,GED,GED,Flores,GED All Subjects: Spanish,1/4/2027,2/18/2027,Mo Tu We Th,08:30,11:00,D14,,M-Th,8:30-11:00,yes,
+class,GED,GED,Salgado,GED All Subjects: Spanish,1/4/2027,2/18/2027,Mo Tu We Th,08:30,11:00,D1,,M-Th,8:30-11:00,yes,
+class,GED,GED,Flores,GED All Subjects: Spanish,1/4/2027,2/18/2027,Mo Tu We Th,11:15,13:45,D14,,M-Th,11:15-1:45,yes,
+class,GED,GED,Salgado,GED All Subjects: Spanish (Evening),1/4/2027,2/18/2027,Mo Tu We Th,18:00,20:30,D1,,M-Th,6:00-8:30,yes,
+class,GED,GED,Flores,GED All Subjects: Spanish (Evening),1/4/2027,2/18/2027,Mo Tu We Th,18:00,20:30,D14,,M-Th,6:00-8:30,yes,
+class,GED,GED,Flores,GED All Subjects: Spanish,1/9/2027,2/20/2027,Sa,08:00,12:00,D14,,Sat,8:00-12:00,yes,
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Graves,High School Diploma Content: All Areas,1/4/2027,5/24/2027,Mo,13:30,17:30,D9,,Mon,1:30-5:30,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Graves,High School Diploma Content: All Areas,1/5/2027,6/1/2027,Tu,13:30,17:30,D9,,Tue,1:30-5:30,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Graves,High School Diploma Content: All Areas,1/6/2027,6/2/2027,We,12:00,14:00,D9,,Wed,12:00-2:00,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Graves,High School Diploma Content: All Areas,1/7/2027,6/3/2027,Th,13:30,17:30,D9,,Thurs,1:30-5:30,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Whitted,High School Diploma Content: All Areas,1/4/2027,5/24/2027,Mo,14:00,17:00,D8,,Mon,2:00-5:00,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Whitted,High School Diploma Content: All Areas,1/5/2027,6/1/2027,Tu,14:00,19:00,D8,,Tue,2:00-7:00,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Whitted,High School Diploma Content: All Areas,1/6/2027,6/2/2027,We,14:00,19:00,D8,,Wed,2:00-7:00,yes,one weekday per row; same teacher has one row per day
+class,IS/HSD,ABE/ASE Learning (printed as 'High School Diploma Content: All Areas'),Whitted,High School Diploma Content: All Areas,1/7/2027,6/3/2027,Th,14:00,17:00,D8,,Thurs,2:00-5:00,yes,one weekday per row; same teacher has one row per day
+service,Child,Services,Bonilla,Childcare ages 2.9-5 years old,,,Mo Tu We Th,08:00,15:00,Art 1,,M-Th,8:00-3:00,yes,see flyer
+service,GED,Services,Pearson Vue,Testing- Register: www.ged.com,,,,,,,,,,,
+service,CTE,Services,Pearson Vue,Career Tests: www.Pearsonvue.com,,,,,,,,,,,
+service,CTE,Services,Meazure,www.meazurelearning.com,,,,,,,,,,,
+service,CTE,Services,Semien,OPAC Certifications: By Appt.,,,,,,,,,,,
