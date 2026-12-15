@@ -1047,6 +1047,7 @@ class Worker(threading.Thread):
             self.log(f"  {len(existing)} class(es) already there; those will be skipped.")
         self.filter_step(bot, opts)
         listed = bot.list_classes("" if schedule else opts["name_filter"])
+        self.log(f"  read {len(listed)} class(es) from '{opts['filter_period']}'")
         have = lambda c: (norm_text(c["name"]), norm_text(c["instructor"])) in existing
         failed = 0
         jobs = []  # (label, class record, start, end, class code)
