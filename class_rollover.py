@@ -516,9 +516,12 @@ class Bot:
     def list_classes(self, name_filter=""):
         """Records for every class in the (filtered) list, across all pages."""
         out = []
+        # several values separated by commas / semicolons / new lines: a class matches any of them
+        wanted = [w.strip().lower() for w in re.split(r"[,;\n]+", name_filter or "") if w.strip()]
 
         def add(rec, _row):
-            if not name_filter or name_filter.lower() in rec["text"].lower():
+            text = rec["text"].lower()
+            if not wanted or any(w in text for w in wanted):
                 out.append(rec)
             return False
         self.pager_click("Go to the first page")
@@ -1117,7 +1120,7 @@ class App(tk.Tk):
             ("last_day", "New period LAST day (blank = look up)", ""),
             ("skip", "Skip dates, e.g. holidays (optional)", ""),
             ("code", "Class code (blank = keep)", ""),
-            ("name_filter", "Only classes containing (optional)", ""),
+            ("name_filter", "Only classes containing (optional; commas = any of)", ""),
             ("limit", "Max classes (optional)", ""),
         ]
         for r, (key, label, default) in enumerate(fields):
