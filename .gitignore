@@ -6,3 +6,6 @@ chrome_profile_bot/
 asap_bot_log.txt
 chrome_profile_reports/
 report_scout_output/
+google_key.json
+chrome_profile_classes/
+course_end_dates.csv
