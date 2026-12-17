@@ -14,6 +14,12 @@ HOW TO USE
      shows), then come back here and press Enter.
   3. Open course_end_dates.csv, or look at your sheet.
 
+PASTE-IN / PASTE-OUT (no Google setup)
+  Copy column A from your sheet (from A2 down, no header) and paste it into a file
+  called course_names.txt next to this script. After the run, column_b.txt holds one
+  date per line in the SAME ORDER (blank where a course has no classes) and it is put
+  on your clipboard: click B2 in the sheet and paste.
+
 GOOGLE SHEET (optional, one-time setup)
   * pip install gspread
   * Google Cloud -> create a service account -> make a JSON key -> save it next to
@@ -39,6 +45,8 @@ CLASSES_URL = "https://admin.asapconnected.com/classes"
 PROFILE_DIR = os.path.join(HERE, "chrome_profile_classes")
 OUT_CSV = os.path.join(HERE, "course_end_dates.csv")
 
+NAMES_FILE = os.path.join(HERE, "course_names.txt")   # paste column A (from A2 down) here
+COLUMN_B_FILE = os.path.join(HERE, "column_b.txt")     # the script writes your column B here
 SHEET_URL = ""                 # e.g. "https://docs.google.com/spreadsheets/d/XXXX/edit"
 SHEET_TAB = ""                 # tab name; blank = the first tab
 KEY_FILE = os.path.join(HERE, "google_key.json")
@@ -146,6 +154,37 @@ def write_csv(best):
     print(f"Wrote {OUT_CSV} ({len(best)} courses)")
 
 
+def read_names(path):
+    """Column A pasted from Google Sheets (tab-separated, quotes around multi-line cells)."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return [(row[0] if row else "") for row in csv.reader(f, delimiter="\t")]
+
+
+def write_column_b(best, names):
+    """One date per name, in the same order, blank where the course has no classes."""
+    lookup = {" ".join(n.split()).lower(): d for n, d in best.items()}
+    lines = []
+    for n in names:
+        d = lookup.get(" ".join(n.split()).lower())
+        lines.append(fmt(d) if d else "")
+    text = "\n".join(lines)
+    with open(COLUMN_B_FILE, "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    filled = sum(1 for x in lines if x)
+    print(f"Wrote {COLUMN_B_FILE}: {filled} of {len(names)} courses have a date.")
+    try:  # also put it on the clipboard, ready to paste into B2
+        import tkinter as tk
+        r = tk.Tk(); r.withdraw(); r.clipboard_clear(); r.clipboard_append(text); r.update(); r.destroy()
+        print("It is also on your clipboard: click cell B2 in the sheet and paste.")
+    except Exception:
+        print("Open that file, select all, copy, and paste into cell B2 of the sheet.")
+    nf = [n for n in names if n.strip() and " ".join(n.split()).lower() not in lookup]
+    if nf:
+        print(f"{len(nf)} names had no classes (or no matching name) in ASAP, left blank:")
+        for n in nf:
+            print("   ", " ".join(n.split()))
+
+
 def update_sheet(best):
     try:
         import gspread
@@ -194,6 +233,8 @@ def main():
     best = latest_by_course(rows)
     print(f"{len(rows)} classes -> {len(best)} courses")
     write_csv(best)
+    if os.path.exists(NAMES_FILE):
+        write_column_b(best, read_names(NAMES_FILE))
     if SHEET_URL:
         update_sheet(best)
     else:
