@@ -22,8 +22,9 @@ GOOGLE SHEET (optional, one-time setup)
     iam.gserviceaccount.com), as Editor.
   * Put the sheet's address in SHEET_URL below.
   If column A of the sheet already has course names, only column B is filled in
-  next to them (matching names, ignoring capitals). Names that are not in column A
-  are added at the bottom.
+  next to them (matching names, ignoring capitals and extra spaces). Courses in
+  column A with no classes in ASAP are left blank. ASAP courses that are not in
+  column A are only added at the bottom if you set ADD_MISSING = True.
 """
 import csv
 import os
@@ -41,6 +42,7 @@ OUT_CSV = os.path.join(HERE, "course_end_dates.csv")
 SHEET_URL = ""                 # e.g. "https://docs.google.com/spreadsheets/d/XXXX/edit"
 SHEET_TAB = ""                 # tab name; blank = the first tab
 KEY_FILE = os.path.join(HERE, "google_key.json")
+ADD_MISSING = False            # True = also add ASAP courses that aren't in column A at the bottom
 SKIP_STATUSES = {"cancelled"}  # classes with these statuses don't count as "latest class"
 
 
@@ -164,12 +166,14 @@ def update_sheet(best):
             used.add(key)
     missing = [n for k, n in lookup.items() if k not in used]
     start = len(col_a) + 1
-    for i, n in enumerate(sorted(missing, key=str.lower)):
+    for i, n in enumerate(sorted(missing, key=str.lower) if ADD_MISSING else []):
         cells.append({"range": f"A{start + i}:B{start + i}",
                       "values": [[n, fmt(best[n]) if best[n] else ""]]})
     if cells:
         ws.batch_update(cells, value_input_option="USER_ENTERED")
-    print(f"Sheet updated: {len(used)} existing rows filled, {len(missing)} new courses added.")
+    print(f"Sheet updated: {len(used)} rows filled in column B"
+          + (f", {len(missing)} new courses added." if ADD_MISSING else
+             f" ({len(missing)} ASAP courses are not in column A and were not added)."))
     unmatched = [n for n in col_a if " ".join(n.split()).lower() not in lookup and n.strip()]
     if unmatched:
         print("In column A but not found in ASAP (left blank):", "; ".join(unmatched))
