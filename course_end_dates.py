@@ -1,0 +1,200 @@
+"""
+Course end dates -> Google Sheet.
+
+Reads the class list on https://admin.asapconnected.com/classes (every page) and,
+for each course name, finds the END DATE OF ITS LATEST CLASS. Then it either
+
+  * writes a file, course_end_dates.csv (always), and/or
+  * fills your Google Sheet: column A = course name, column B = latest end date.
+
+HOW TO USE
+  1. python course_end_dates.py
+  2. Log into ASAP in the Chrome window that opens. On the Classes page, set the
+     filters you want (for example clear Status and Time Period so every class
+     shows), then come back here and press Enter.
+  3. Open course_end_dates.csv, or look at your sheet.
+
+GOOGLE SHEET (optional, one-time setup)
+  * pip install gspread
+  * Google Cloud -> create a service account -> make a JSON key -> save it next to
+    this script as google_key.json.
+  * Share your sheet with the service account's email (it ends in
+    iam.gserviceaccount.com), as Editor.
+  * Put the sheet's address in SHEET_URL below.
+  If column A of the sheet already has course names, only column B is filled in
+  next to them (matching names, ignoring capitals). Names that are not in column A
+  are added at the bottom.
+"""
+import csv
+import os
+import re
+import sys
+import time
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+CLASSES_URL = "https://admin.asapconnected.com/classes"
+PROFILE_DIR = os.path.join(HERE, "chrome_profile_classes")
+OUT_CSV = os.path.join(HERE, "course_end_dates.csv")
+
+SHEET_URL = ""                 # e.g. "https://docs.google.com/spreadsheets/d/XXXX/edit"
+SHEET_TAB = ""                 # tab name; blank = the first tab
+KEY_FILE = os.path.join(HERE, "google_key.json")
+SKIP_STATUSES = {"cancelled"}  # classes with these statuses don't count as "latest class"
+
+
+def parse_date(text):
+    for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text.strip(), fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def fmt(d):
+    return f"{d.month}/{d.day}/{d.year}"
+
+
+def latest_by_course(rows):
+    """rows: dicts with name, status, end_date (text). -> {course name: latest end date}."""
+    best = {}
+    for r in rows:
+        name = " ".join((r.get("name") or "").split())
+        if not name or (r.get("status") or "").strip().lower() in SKIP_STATUSES:
+            continue
+        d = parse_date(r.get("end_date") or "")
+        best.setdefault(name, None)
+        if d and (best[name] is None or d > best[name]):
+            best[name] = d
+    return best
+
+
+# ---------------------------------------------------------------- browser side
+HEADERS_JS = ("return Array.from(document.querySelectorAll('kendo-grid .k-grid-header th'))"
+              ".map(th => (th.innerText || '').trim());")
+ROWS_JS = ("return Array.from(document.querySelectorAll('kendo-grid .k-grid-table tbody tr'))"
+           ".map(tr => Array.from(tr.querySelectorAll('td[role=\"gridcell\"]'))"
+           ".map(td => (td.innerText || '').trim()));")
+
+
+def scrape(driver):
+    from selenium.webdriver.common.by import By
+    titles = [t.lower() for t in driver.execute_script(HEADERS_JS)]
+    try:
+        i_name, i_end = titles.index("name"), titles.index("end date")
+    except ValueError:
+        raise SystemExit(f"Could not find the Name / End Date columns. Headers seen: {titles}")
+    i_status = titles.index("status") if "status" in titles else None
+
+    def scroll(to_top=False):
+        return driver.execute_script(
+            "const g = document.querySelector('kendo-grid .k-grid-content'); if (!g) return false;"
+            "if (arguments[0]) { g.scrollTop = 0; return true; }"
+            "const b = g.scrollTop; g.scrollTop = b + g.clientHeight * 0.8; return g.scrollTop > b;",
+            to_top)
+
+    def next_page():
+        btn = driver.find_elements(By.XPATH,
+                                   "//kendo-datapager//button[@title='Go to the next page']")
+        if not btn or "k-state-disabled" in (btn[0].get_attribute("class") or ""):
+            return False
+        first = driver.execute_script(ROWS_JS)[:1]
+        driver.execute_script("arguments[0].click();", btn[0])
+        for _ in range(40):
+            time.sleep(0.25)
+            if driver.execute_script(ROWS_JS)[:1] != first:
+                break
+        time.sleep(0.4)
+        return True
+
+    seen, out, page = set(), [], 1
+    scroll(True)
+    while True:
+        scroll(True)
+        time.sleep(0.4)
+        while True:
+            for cells in driver.execute_script(ROWS_JS):
+                if len(cells) <= max(i_name, i_end):
+                    continue
+                key = tuple(cells[:i_end + 1]) + (page,)
+                # same visible row twice on a page = just a re-read after scrolling
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"name": cells[i_name], "end_date": cells[i_end],
+                            "status": cells[i_status] if i_status is not None else ""})
+            if not scroll():
+                break
+        print(f"  page {page}: {len(out)} classes so far")
+        if not next_page():
+            break
+        page += 1
+    return out
+
+
+# ---------------------------------------------------------------- outputs
+def write_csv(best):
+    with open(OUT_CSV, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["course", "latest_end_date"])
+        for name in sorted(best, key=str.lower):
+            w.writerow([name, fmt(best[name]) if best[name] else ""])
+    print(f"Wrote {OUT_CSV} ({len(best)} courses)")
+
+
+def update_sheet(best):
+    try:
+        import gspread
+    except ImportError:
+        print("gspread is not installed (pip install gspread), so the sheet was not updated.")
+        return
+    gc = gspread.service_account(filename=KEY_FILE)
+    book = gc.open_by_url(SHEET_URL)
+    ws = book.worksheet(SHEET_TAB) if SHEET_TAB else book.sheet1
+    col_a = ws.col_values(1)
+    lookup = {" ".join(n.split()).lower(): n for n in best}
+    cells, used = [], set()
+    for row, name in enumerate(col_a, 1):
+        key = " ".join(name.split()).lower()
+        if key in lookup:
+            d = best[lookup[key]]
+            cells.append({"range": f"B{row}", "values": [[fmt(d) if d else ""]]})
+            used.add(key)
+    missing = [n for k, n in lookup.items() if k not in used]
+    start = len(col_a) + 1
+    for i, n in enumerate(sorted(missing, key=str.lower)):
+        cells.append({"range": f"A{start + i}:B{start + i}",
+                      "values": [[n, fmt(best[n]) if best[n] else ""]]})
+    if cells:
+        ws.batch_update(cells, value_input_option="USER_ENTERED")
+    print(f"Sheet updated: {len(used)} existing rows filled, {len(missing)} new courses added.")
+    unmatched = [n for n in col_a if " ".join(n.split()).lower() not in lookup and n.strip()]
+    if unmatched:
+        print("In column A but not found in ASAP (left blank):", "; ".join(unmatched))
+
+
+def main():
+    from selenium import webdriver
+    opts = webdriver.ChromeOptions()
+    opts.add_argument(f"--user-data-dir={PROFILE_DIR}")
+    opts.add_argument("--start-maximized")
+    driver = webdriver.Chrome(options=opts)
+    try:
+        driver.get(CLASSES_URL)
+        input("Log in if needed, set the filters you want on the Classes page, then press Enter... ")
+        rows = scrape(driver)
+    finally:
+        driver.quit()
+    best = latest_by_course(rows)
+    print(f"{len(rows)} classes -> {len(best)} courses")
+    write_csv(best)
+    if SHEET_URL:
+        update_sheet(best)
+    else:
+        print("SHEET_URL is blank, so only the CSV was written.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
