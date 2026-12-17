@@ -157,7 +157,10 @@ def write_csv(best):
 def read_names(path):
     """Column A pasted from Google Sheets (tab-separated, quotes around multi-line cells)."""
     with open(path, newline="", encoding="utf-8-sig") as f:
-        return [(row[0] if row else "") for row in csv.reader(f, delimiter="\t")]
+        names = [(row[0] if row else "") for row in csv.reader(f, delimiter="\t")]
+    if names and names[0].strip().lower() == "name":   # header row pasted by mistake: skip it
+        names = names[1:]
+    return names
 
 
 def write_column_b(best, names):
