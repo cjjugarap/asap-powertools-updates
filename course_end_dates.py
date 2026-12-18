@@ -245,4 +245,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        rc = main()
+    except BaseException as e:      # show the problem instead of a window that vanishes
+        import traceback
+        traceback.print_exc()
+        rc = 1
+    input("\nDone. Press Enter to close this window... ")
+    sys.exit(rc)
