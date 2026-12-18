@@ -146,7 +146,7 @@ def scrape(driver):
 
 # ---------------------------------------------------------------- outputs
 def write_csv(best):
-    with open(OUT_CSV, "w", newline="", encoding="utf-8") as f:
+    with open(OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:   # -sig: Excel shows accents right
         w = csv.writer(f)
         w.writerow(["course", "latest_end_date"])
         for name in sorted(best, key=str.lower):
@@ -156,8 +156,12 @@ def write_csv(best):
 
 def read_names(path):
     """Column A pasted from Google Sheets (tab-separated, quotes around multi-line cells)."""
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        names = [(row[0] if row else "") for row in csv.reader(f, delimiter="\t")]
+    raw = open(path, "rb").read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:          # saved by an older Windows editor (accents would break)
+        text = raw.decode("cp1252")
+    names = [(row[0] if row else "") for row in csv.reader(text.splitlines(True), delimiter="\t")]
     if names and names[0].strip().lower() == "name":   # header row pasted by mistake: skip it
         names = names[1:]
     return names
